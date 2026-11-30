@@ -1,0 +1,30 @@
+# Build products / local workspaces
+build/
+install/
+log/
+.pytest_cache/
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Runtime and hardware state
+*.BIN
+*.bin
+*.tlog
+*.ulg
+*.bag
+*.db3
+*.mcap
+# Large VM and disk images
+*.ova
+*.ovf
+*.vmdk
+*.vdi
+*.qcow2
+*.img
+# Sensitive or machine-local files
+.env
+.env.*
+*.key
+*.pem
+*.secret

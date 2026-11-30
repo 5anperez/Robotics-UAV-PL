@@ -1,0 +1,20 @@
+flowchart TD
+    START([Mission authorized in SITL]) --> INACTIVE[INACTIVE / IDLE]
+    INACTIVE -->|Begin target-search phase| SEARCHING[SEARCHING]
+    SEARCHING -->|Acquisition gate passes| POSITION[POSITION_ALIGN]
+    SEARCHING -->|No reliable observation| SEARCHING
+    POSITION -->|XY error within tolerance and stable| ORIENT[ORIENTATION_ALIGN]
+    ORIENT -->|Yaw within tolerance and stable| RECHECK[VERIFY_ALIGNMENT]
+    RECHECK -->|XY or yaw no longer aligned| POSITION
+    RECHECK -->|All errors stable; descent authorized| DESCENT[PRECISION_DESCENT]
+    DESCENT -->|Landed status observed| VERIFY[VERIFY_LANDING]
+    VERIFY -->|Disarmed and not flying| END([MISSION_END])
+    POSITION -->|Pre-descent observation stale / lost| HOLD[HOLD / RECOVERY]
+    ORIENT -->|Pre-descent observation stale / lost| HOLD
+    RECHECK -->|Observation stale / lost| HOLD
+    HOLD -->|Fresh reliable acquisition| SEARCHING
+    HOLD -->|Timeout / operator abort| ABORT([ABORT / MANUAL TAKEOVER])
+    SEARCHING -->|Timeout / operator abort| ABORT
+    DESCENT -.->|Target lost: monitor ArduPilot PLND policy; operator takeover as needed| ABORT
+    classDef caution fill:#fff3df,stroke:#b28a50,color:#111;
+    class HOLD,ABORT caution;
