@@ -1,0 +1,29 @@
+repositories:
+  ardupilot:
+    type: git
+    url: https://github.com/ArduPilot/ardupilot.git
+    version: 98f6b8395adba40c6d04415a26251a1ca49a2318
+  ardupilot_gazebo:
+    type: git
+    url: https://github.com/ArduPilot/ardupilot_gazebo.git
+    version: cc0290d964dfa373531963a8fc39093a0836af0a
+  ardupilot_gz:
+    type: git
+    url: https://github.com/ArduPilot/ardupilot_gz.git
+    version: 8df4dc1726e37504e6fc8b952d02e554cfa3176f
+  ardupilot_sitl_models:
+    type: git
+    url: https://github.com/ArduPilot/SITL_Models.git
+    version: d5d6017367a509b77886379c91207edc66f77652
+  micro_ros_agent:
+    type: git
+    url: https://github.com/micro-ROS/micro-ROS-Agent.git
+    version: c93ee764e0d2ef4907aeb29233c68cb5f4b56976
+  ros_gz:
+    type: git
+    url: https://github.com/gazebosim/ros_gz.git
+    version: 5a0f89660b5957a776c4f532ce89671015d59cab
+  sdformat_urdf:
+    type: git
+    url: https://github.com/ros/sdformat_urdf.git
+    version: 7b73ddb8af07b8dd5cee5fa8231e982f4ad8c217
