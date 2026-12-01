@@ -117,6 +117,8 @@ def fetchAndPrintAttributes(vehicle: Vehicle) -> None:
     print(f'Position - {vehicle.location.local_frame}\n')
     print(f'Position - {vehicle.gps_0}\n')
     
+    print(f'LIDAR - {vehicle.rangefinder}\n')
+    
     return None
 # fetchAndPrintAttributes()
 

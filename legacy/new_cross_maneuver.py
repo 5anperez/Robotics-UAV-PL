@@ -1,14 +1,19 @@
+import time
 from dronekit import connect, VehicleMode
 from pymavlink import mavutil
-import time
 
-def arm_and_takeoff(vehicle, target_altitude):
+
+def arm_and_takeoff(vehicle, target_altitude) -> None:
+    """
+    Arms the drone and starts spinning the props, iff the drone passes all pre-flight 
+    safety checks and has a good gps signal.
+    """
     print("Arming and Taking Off...")
     vehicle.mode = VehicleMode("GUIDED")
     vehicle.armed = True
     while not vehicle.armed:
         time.sleep(1)
-    
+
     vehicle.simple_takeoff(target_altitude)
     while True:
         if vehicle.location.global_relative_frame.alt >= target_altitude * 0.95:
