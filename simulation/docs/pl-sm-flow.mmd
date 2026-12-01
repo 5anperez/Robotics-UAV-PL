@@ -18,3 +18,36 @@ flowchart TD
     DESCENT -.->|Target lost: monitor ArduPilot PLND policy; operator takeover as needed| ABORT
     classDef caution fill:#fff3df,stroke:#b28a50,color:#111;
     class HOLD,ABORT caution;
+
+
+
+
+
+
+pl-sm-stst-flow-v0.1.png:
+flowchart TD
+    A([Mission authorized]) --> B[INACTIVE]
+    B -->|Begin PL sequence| C[SEARCHING]
+
+    C -->|Reliable target acquired| D[POSITION_ALIGN]
+    C -->|Insufficient observations| C
+
+    D -->|XY stable and within tolerance| E[ORIENTATION_ALIGN]
+    E -->|Yaw stable and within tolerance| F[VERIFY_ALIGNMENT]
+
+    F -->|XY or yaw outside tolerance| D
+    F -->|All alignment guards pass| G[PRECISION_DESCENT]
+
+    G -->|Landed state detected| H[VERIFY_LANDING]
+    H -->|Disarmed and not flying| I([MISSION_END])
+
+    D -->|Target lost or stale| J[HOLD]
+    E -->|Target lost or stale| J
+    F -->|Target lost or stale| J
+
+    J -->|Reacquisition permitted| C
+    J -->|Recovery timeout| K([ABORT])
+
+    C -->|Operator abort| K
+    G -.->|Descent fault or operator takeover| K
+

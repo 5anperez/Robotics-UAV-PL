@@ -1,10 +1,3 @@
-The project's natural division:
-- Legacy work: ROS 1, Gazebo Classic, original ArUco environments, models, and launch files.
-- Current work: ROS 2 Humble, Gazebo Harmonic, ArduPilot SITL, controllers, sm, and tests.
-
-
-
-
 # AirByte Precision Landing State Machine
 
 **Specification:** v0.1  
@@ -14,11 +7,15 @@ The project's natural division:
 
 ## Objective
 
-Develop a deterministic, testable sm that coordinates target acquisition, lateral positioning, yaw alignment, alignment verification, precision descent, and mission completion.
+Develop a deterministic, testable State Machine that coordinates target acquisition, lateral positioning, yaw alignment, alignment verification, precision descent, and mission completion.
 
-The sm must be independent of the mechanism producing its target observations.
+The State Machine must be independent of the perception mechanism producing its target observations.
 
 Initial testing will use scripted pose errors and a mock vehicle adapter. Subsequent testing will integrate Gazebo-derived observations, real vehicle movement in SITL, and eventually camera-based ArUco detection.
+
+The project's natural division:
+- Legacy work: ROS 1, Gazebo Classic, original ArUco environments, models, and launch files.
+- Current work: ROS 2 Humble, Gazebo Harmonic, ArduPilot SITL, controllers, State Machine, and tests.
 
 ## State definitions
 
@@ -39,7 +36,7 @@ Initial testing will use scripted pose errors and a mock vehicle adapter. Subseq
 
 ## Target observation interface
 
-The sm consumes an observation containing:
+The State Machine consumes an observation containing:
 
 - Observation timestamp and unique sequence number.
 - Observation source: `scripted`, `gz_truth`, or `aruco`.
@@ -85,19 +82,21 @@ Requires authoritative indications that the vehicle has landed. Distance alone i
 
 Requires confirmation that the vehicle is no longer flying and is disarmed.
 
+See the following flow charts for helpful visualizations of the 1. State Machine and 2. the state transitions in simulation/docs/pl-sm-flow-v0.2.png and simulation/docs/pl-sm-sts-flow-v0.1.png, respectively.
+
 ## Failure policies
 
 Stale, missing, malformed, or mismatched observations must not authorize movement or state advancement.
 
 Before descent, target loss leads to a defined HOLD/reacquisition policy.
 
-During descent, target-loss handling must respect the configured ArduPilot PL behavior. The sm must not blindly change modes or disarm an airborne vehicle.
+During descent, target-loss handling must respect the configured ArduPilot PL behavior. The State Machine must not blindly change modes or disarm an airborne vehicle.
 
 All autonomous actuator commands are disabled by default outside a verified SITL test environment.
 
 ## Initial test strategy
 
-**Phase A:** Deterministic sm tests using scripted observations and a mock vehicle adapter.
+**Phase A:** Deterministic State Machine tests using scripted observations and a mock vehicle adapter.
 
 **Phase B:** Closed-loop SITL tests using Gazebo vehicle pose and a virtual, fixed target pose.
 
