@@ -51,3 +51,85 @@ flowchart TD
     C -->|Operator abort| K
     G -.->|Descent fault or operator takeover| K
 
+
+
+
+
+
+git-pr-flow.png:
+flowchart TD
+    A["Identify and reproduce documentation bug"] --> B["Locate upstream repository"]
+    B --> C["Check existing issues and pull requests"]
+    C --> D["Fork ArduPilot/ardupilot_wiki"]
+    D --> E["Create a feature branch"]
+    E --> F["Edit ros2-gazebo.rst"]
+    F --> G["Commit the change"]
+    G --> H["Push branch to your fork"]
+    H --> I["Open pull request against upstream master"]
+    I --> J["Maintainer review / automated checks"]
+    J --> K{"Changes requested?"}
+    K -->|Yes| L["Revise and push new commit"]
+    L --> J
+    K -->|No| M["Maintainer merges PR"]
+    M --> N["Documentation published"]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
