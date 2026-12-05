@@ -1,16 +1,20 @@
 # AirByte Robotics 🚁 Development Environment Journal
 
-## 2026-11-15 | Python/NumPy dependency audit: decision checkpoint
+## Journal Start: November 15, 2026
+
+### Python/NumPy dependency audit
+
+#### Decision Checkpoint
 
 **Project objective:** Continue bringing up ArduPilot SITL + ROS 2 Humble + Gazebo Harmonic in WSL2 Ubuntu 22.04 using the new `~/airbyte/ardu_gz_ws` workspace while preserving the working `~/airbyte/ardu_ws` baseline. This investigation is **paused intentionally** after identifying and isolating the immediate DDS test-collection problem.
 
-### Decision (2026-11-15)
+#### Decision
 
 **Keep user-site NumPy 2.2.6 for now.** Use `PYTHONNOUSERSITE=1` on the targeted DDS-test invocation rather than uninstalling NumPy. Rationale: disabling the user site has already been shown to restore a compatible NumPy/SciPy import; it changes no installed packages and is scoped to the test command. By contrast, removal would leave several installed user-site packages with unsatisfied declared NumPy requirements. The ROS/Gazebo integration is the immediate priority. A full dependency cleanup is deferred until simulation milestones are complete.
 
 This decision is **about risk and development velocity**, not a claim that all DDS tests already pass in `ardu_gz_ws`.
 
-### Confirmed evidence and observations
+#### Confirmed evidence and observations
 
 1. **WSL Python and installation policy:** `/usr/bin/python3` is base Python 3.10.12 (`sys.prefix == sys.base_prefix == '/usr'`); the PEP 668 marker `/usr/lib/python3.10/EXTERNALLY-MANAGED` does not exist. Default `sysconfig` scheme is `posix_local`, with purelib/platlib `/usr/local/lib/python3.10/dist-packages`, scripts `/usr/local/bin`, data `/usr/local`. The current user lacks write access to the system-level library and script directories, so an ordinary non-root system-wide pip installation cannot write there. No pip config files or effective pip config entries were reported.
 2. **pip is itself shadowed by a user installation:** normal `/usr/bin/python3 -m pip --version` selects pip 24.3.1 from `~/.local/lib/python3.10/site-packages`, while `PYTHONNOUSERSITE=1 /usr/bin/python3 -m pip --version` selects Ubuntu's pip 22.0.2 under `/usr/lib/python3/dist-packages`.
@@ -23,14 +27,14 @@ This decision is **about risk and development velocity**, not a claim that all D
 9. **Prior baseline:** DDS tests had passed in the original `ardu_ws` with isolated system-compatible Python packages (15 DDS tests reported passed previously). New `ardu_gz_ws` DDS test result remains **pending** after applying the workaround.
 10. **File layout concepts:** `/usr/lib/python3/dist-packages` is Debian/Ubuntu-managed distribution packages; `/usr/local/lib/python3.10/dist-packages` is the local-system administrator default; `~/.local/lib/python3.10/site-packages` is hidden per-user Python packages. Both `dist-packages` and `site-packages` can be searched by the same base interpreter. `/usr/share/numpy3/versions` is package-maintainer metadata for `dh_numpy3`, not an installation of hypothetical NumPy 3.
 
-### Important reasoning / resolved misconceptions
+#### Important reasoning / resolved misconceptions
 
 - Distinct **installation directories** do not imply distinct **runtime import environments**. ROS packages need not be installed to `~/.local` in order to import dependencies from it; this happened in the DDS collection failure. Removing NumPy from user-site should not directly erase files under `/opt/ros/humble` or `~/airbyte/ardu_gz_ws/install`, but it changes imports and may violate other Python packages' requirements.
 - A directory under `~/.local` generally indicates an installation performed by pip or another user-level installer, either explicitly or as a transitive dependency. It does not establish which command or application caused it.
 - Bash `~` expands at the beginning of an **unquoted** word, e.g. `~/airbyte/dk/venv/bin/python`; inside quotes (or escaped), `~` is literal. Use `"$HOME/airbyte/dk/venv/bin/python"` for a safely quoted absolute path.
 - Duplicate copies of libraries across APT, per-user installations and venvs are normal; they can be necessary for version compatibility, but duplicate directories do not guarantee compatible imports.
 
-### Immediate next action: targeted DDS regression test
+#### Immediate next action: targeted DDS regression test
 
 First, from the new workspace:
 
@@ -50,7 +54,7 @@ colcon test-result --all --verbose
 
 Check the package-specific stdout/stderr or `build/ardupilot_dds_tests/pytest.xml` if this still fails. For progress toward Gazebo, recheck the new integration workspace's repo/package inventory and proceed with `ros_gz`/ArduPilot-Gazebo integration. Do not imply that the initial DDS-only build has validated Gazebo integration.
 
-### Deferred backlog (do not block simulation milestone)
+#### Deferred backlog (do not block simulation milestone)
 
 - Determine all venvs/projects that need NumPy 2.x; migrate their dependencies into project-specific venvs where practical.
 - Revisit user-site package inventory, pip history and the Nov 3 install command before any cleanup.
@@ -60,12 +64,8 @@ Check the package-specific stdout/stderr or `build/ardupilot_dds_tests/pytest.xm
 
 **Final checkpoint label:** `Python dependency audit: documented; user-site NumPy retained; targeted DDS test with PYTHONNOUSERSITE=1 next; Gazebo Harmonic bring-up remains priority.`
 
-
-
-
-
-
 ## Journal checkpoint: November 15, 2026
+
 **New confirmed findings:** Python search order established. User-site NumPy takes precedence over system NumPy. PYTHONNOUSERSITE=1 removes the user-site directory from normal import resolution, including pymavlink and MAVProxy. Current DDS testing remains active beyond 100 minutes, with several failures and no MAVProxy process visible.
 
 **Historical root cause recovered:** The previous prolonged hang involved unavailable supporting services, including a MAVProxy startup failure and stale SITL port conflict, followed by an unbounded DDS parameter-service wait.
@@ -76,13 +76,8 @@ Check the package-specific stdout/stderr or `build/ardupilot_dds_tests/pytest.xm
 
 We're no longer investigating NumPy installations generally. We have a specific, previously observed integration failure to test against, and a workaround that already succeeded in the older workspace.
 
-
-
-
-
-
-### Journal checkpoint: November 15, 2026
 **Interrupted DDS integration run:**
+
 - Test collection succeeded with 23 items.
 - Nine integration tests failed among eleven completed tests.
 - Test execution continued for more than 100 minutes before interruption.
@@ -93,13 +88,9 @@ We're no longer investigating NumPy installations generally. We have a specific,
 
 We have evidence of a common integration problem, but not yet enough to name its root cause. The next single-test experiment should be substantially more informative than another two-hour full-suite run.
 
+## Journal checkpoint: November 16, 2026
 
-
-
-
-
-## Journal checkpoint: November 16, 2026 
-**Milestone: DDS integration failure mechanism confirmed**
+### **Milestone: DDS integration failure mechanism confirmed**
 
 | Investigation                          | Result                                          |
 | -------------------------------------- | ----------------------------------------------- |
@@ -151,15 +142,6 @@ We now understand both why the original DDS tests failed and why our alternative
 
 The next step remains the bounded UDP battery-message test with the system-first `PYTHONPATH` workaround. No package changes are required.
 
-
-
-
-
-
-
-
-## Journal checkpoint: November 16, 2026 
-
 **Milestone achieved: First successful DDS integration test in `ardu_gz_ws`.**
 
 **The UDP battery-message integration test passed, and the log confirms successful communication between ArduPilot SITL, MAVProxy, the micro-ROS Agent, and the ROS 2 test subscriber.** 🎉
@@ -180,13 +162,7 @@ One particularly satisfying detail is that it was achieved **without uninstallin
 
 The dependency investigation has finally paid for itself. The next job is to establish that the rest of the communication pipeline works just as reliably. 🔧
 
-
-
-
-
-
-## Journal checkpoint: November 16, 2026  
-**AirByte ROS 2 / ArduPilot: Full Test Suite Results**
+### **AirByte ROS 2 / ArduPilot: Full Test Suite Results**
 
 **All tests passed!** 🎉 The latest log confirms that the `ardu_gz_ws` workspace successfully completed its full ROS 2 test suite, including the previously failing DDS integration tests and the Cppcheck tests that had been skipped.
 
@@ -251,8 +227,7 @@ That is our next major milestone.
 
 After the debugging detour, 554 passing tests with zero skips is a rather satisfying result. 🚁
 
-
-**Where we stand**
+### **Where we stand**
 
 | Requirement                          | Our status          | Evidence                              |
 | ------------------------------------ | ------------------- | ------------------------------------- |
@@ -266,7 +241,6 @@ After the debugging detour, 554 passing tests with zero skips is a rather satisf
 | `ardupilot_dds_tests`                | Built and tested    | 23/23 passed                          |
 | Launch standalone SITL through ROS 2 | **Next step**       | Not yet independently validated       |
 | Integrate Gazebo Harmonic            | Upcoming            | Separate milestone                    |
-
 
 **The current architecture:**
 
@@ -313,7 +287,7 @@ MAVProxy does not need to translate DDS messages or act as a bridge between ROS 
 
 The combined ROS 2 launch file starts and coordinates all three processes. This matches the architecture described in ArduPilot's documentation.&#x20;
 
-**Updated milestone sequence**
+### **Updated milestone sequence**
 
 | Milestone                                   | Status    |
 | ------------------------------------------- | --------- |
@@ -330,12 +304,8 @@ The combined ROS 2 launch file starts and coordinates all three processes. This 
 
 This gives us a clean intermediate milestone between passing automated tests and tackling the more complicated Gazebo integration.
 
+## Journal checkpoint: November 17, 2026
 
-
-
-
-
-## Journal checkpoint: November 17, 2026 
 **Standalone SITL + ROS 2 launch validated.**
 
 Milestone achieved: Standalone ArduPilot SITL + ROS 2 communication ✅
@@ -351,9 +321,9 @@ I can now mark the standalone ROS 2 SITL milestone complete. Live /ap discovery,
 
 **Next task:** Verify package discovery, inspect dependencies, and build through ardupilot_gz_bringup.
 
-**Gazebo repository import: Successful ✅** 
+### **Gazebo repository import: Successful ✅**
 
-**Updated engineering checkpoint**
+#### **Updated engineering checkpoint 1**
 
 | Milestone                                      | Status                         |
 | ---------------------------------------------- | ------------------------------ |
@@ -367,10 +337,9 @@ I can now mark the standalone ROS 2 SITL milestone complete. Live /ap discovery,
 | Build `ardupilot_gz_bringup`                   | Pending                        |
 | Launch Gazebo Harmonic + ArduPilot + ROS 2     | Pending                        |
 
-
 We're now transitioning from source-code preparation to Gazebo's binary dependencies. This is exactly where careful package inspection pays off, especially with the Humble/Harmonic combination. 🔧
 
-**Gazebo Harmonic APT audit: Looking good ✅**
+#### **Gazebo Harmonic APT audit: Looking good ✅**
 
 **The following results confirm that the OSRF APT repository is already configured and Gazebo Harmonic is installed.**
 
@@ -378,7 +347,7 @@ I've also successfully imported the Gazebo source repositories, and colcon can d
 
 There is one detail worth checking before proceeding with `rosdep`: my package list includes `gazebo11`, but it has no version number. That does **not necessarily mean Gazebo Classic 11 is installed**.
 
-## **1. What the inspection confirms**
+#### **What the inspection confirms**
 
 | Component                              | Evidence                                            | Assessment                      |
 | -------------------------------------- | --------------------------------------------------- | ------------------------------- |
@@ -393,7 +362,8 @@ There is one detail worth checking before proceeding with `rosdep`: my package l
 | ROS 2 Gazebo source packages           | Discovered by colcon                                | Available for building          |
 | `ardupilot_gz_bringup` source          | `package.xml` exists                                | Ready for dependency validation |
 
-**Gazebo repository and binary installation verified**
+#### **Gazebo repository and binary installation verified**
+
 | Milestone                            | Status                          |
 | ------------------------------------ | ------------------------------- |
 | ArduPilot SITL + ROS 2 communication | Completed                       |
@@ -411,7 +381,7 @@ There is one detail worth checking before proceeding with `rosdep`: my package l
 
 After those checks, I can move to `rosdep` and the build without another detour through package archaeology. 🔧
 
-**Current milestone assessment**
+#### **Current milestone assessment**
 
 | Task                            | Status                             |
 | ------------------------------- | ---------------------------------- |
@@ -430,7 +400,7 @@ After those checks, I can move to `rosdep` and the build without another detour 
 | Build `ardupilot_gz_bringup`    | Upcoming                           |
 | Launch Gazebo with ArduPilot    | Upcoming                           |
 
-**Engineering checkpoint**
+#### **Engineering checkpoint**
 
 Our environment audit now establishes that the existing Gazebo installation is reusable. We do not need to add a duplicate OSRF repository, install Harmonic again, or remove the older Ignition libraries.
 
@@ -441,6 +411,8 @@ One remaining caution: do not interpret an old keyring timestamp as an expired s
 I'm getting closer to building the Gazebo integration. And, remarkably, I've managed to avoid reinstalling half of Ubuntu in the process. 🔧
 
 **The dependency plan flow chart:**
+
+```mermaid
 flowchart TD
     A["APT update + signature verification"] --> B{"APT healthy?"}
     B -->|No| X["Investigate repository or signing error"]
@@ -458,9 +430,12 @@ flowchart TD
     J -->|Yes| K["Install dependencies"]
     K --> L
     L --> M["Run Gazebo integration tests"]
+```
 
 **Gazebo APT and dependency preparation:**
+
 Confirmed:
+
 - OSRF APT repository configured.
 - OSRF GPG public key present, no expiration date displayed.
 - Gazebo Harmonic 8.15.0 installed.
@@ -480,15 +455,11 @@ If rosdep check reports all dependencies satisfied and the simulated install pro
 
 ∴ the next objective is no longer getting ArduPilot and ROS 2 to communicate. I've proven that works. It's getting Gazebo Harmonic's simulation environment integrated without disturbing the working system. 🚁
 
+## Journal checkpoint: November 18, 2026
 
+### **Dependency audit: Steps 1–6 look satisfactory ✅**
 
-
-
-
-## Journal checkpoint: November 18, 2026 
-**Dependency audit: Steps 1–6 look satisfactory ✅**
-
-**Results**
+#### **Results**
 
 | Step                            | Result                                     | Assessment |
 | ------------------------------- | ------------------------------------------ | ---------- |
@@ -512,7 +483,7 @@ The additional 16 packages are transitive dependencies of the 12 packages reques
 
 Also, your `rosdep check` reporting missing dependencies is not a test failure. Identifying what's missing is precisely its job at this stage.
 
-**Final go/no-go assessment**
+#### **Final go/no-go assessment**
 
 | Concern                         | Assessment                                            |
 | ------------------------------- | ----------------------------------------------------- |
@@ -541,9 +512,9 @@ We've also established that APT can resolve the full dependency set without unin
 
 At this point, the package manager has given us a clean installation plan. We can finally return to building the simulator rather than investigating how many historical generations of Gazebo are hiding in Ubuntu's dependency graph. 🔧
 
-**Your Gazebo Harmonic dependencies are correct ✅**
+#### **Your Gazebo Harmonic dependencies are correct ✅**
 
-**Updated engineering checkpoint**
+### **Updated engineering checkpoint 2**
 
 | Milestone                             | Status           |
 | ------------------------------------- | ---------------- |
@@ -556,9 +527,8 @@ At this point, the package manager has given us a clean installation plan. We ca
 
 Our next goal is to get `ardupilot_gz_bringup` and its dependencies successfully built. Once that succeeds, we'll be ready to inspect the Gazebo launch configuration and finally bring the simulated vehicle into the Gazebo environment. 🚁
 
-
 **Possible patch and git contribution detected!**
-There's a small naming discrepancy to watch out for: the guide uses `ardupilot_gz_applications`, but your previously confirmed package-discovery output lists `ardupilot_gz_application` (singular). Therefore, this is a genuine typo in ArduPilot's published instructions, and it can possibly be my first git contribution! I verified this against three independent pieces of evidence: 
+There's a small naming discrepancy to watch out for: the guide uses `ardupilot_gz_applications`, but your previously confirmed package-discovery output lists `ardupilot_gz_application` (singular). Therefore, this is a genuine typo in ArduPilot's published instructions, and it can possibly be my first git contribution! I verified this against three independent pieces of evidence:
 
 Evidence A: The published documentation (the official AP wiki 'ROS2 with Gazebo' guide)
 Evidence B: The documentation source (the ArduPilot documentation repository)
@@ -568,9 +538,9 @@ Even my own colcon list output independently confirmed this. This is a legitimat
 
 We should use the package name that actually exists in your workspace.
 
-**Gazebo Harmonic build: build succeeded ✅**
+### **Gazebo Harmonic build: build succeeded ✅**
 
-**Engineering assessment and recommendation**
+#### **Engineering assessment and recommendation**
 
 | Finding                                            | Severity                 | Action                           |
 | -------------------------------------------------- | ------------------------ | -------------------------------- |
@@ -598,8 +568,6 @@ Confirmed findings:
 **Next:** Inspect separate stderr files, execute the focused tests, then proceed with the full Gazebo integration test suite.
 
 We're now at the point where testing matters more than troubleshooting the installation. And that's progress worth keeping in the journal. 🔧
-
-**November 18, 2026: Journal checkpoint**
 
 | Finding                                   | Status                                  |
 | ----------------------------------------- | --------------------------------------- |
@@ -637,10 +605,9 @@ This is exactly the kind of discrepancy that comprehensive testing is intended t
 
 And there's potentially another opportunity here: if the failure really comes from outdated upstream test expectations, it could eventually become a separate open-source contribution to `ros/sdformat_urdf`. Unlike the ArduPilot documentation typo, that contribution would require a little more investigation and a carefully justified test change.
 
-
 Your results narrow the investigation considerably. **The failing joint-limit test appears to be checking outdated SDFormat defaults, while the conversion code is faithfully copying the values returned by SDFormat 14.** That's a stronger diagnosis than we had previously.
 
-**Updated engineering assessment**
+#### **Updated engineering assessment**
 
 | Finding                                              | Status            |
 | ---------------------------------------------------- | ----------------- |
@@ -659,8 +626,7 @@ Once we inspect the fixture, we'll be able to distinguish a stale test expectati
 
 And there's a useful engineering lesson here: a successful compilation proves that code can be built, static checks identify certain quality problems, unit tests verify individual behaviors, and integration tests verify components working together. We need all of those perspectives before declaring the ArduPilot/Gazebo environment operational. 🚁
 
-
-**Gazebo test results: Two distinct issues identified 🔍**
+### **Gazebo test results: Two distinct issues identified 🔍**
 
 We should distinguish these milestones:
 
@@ -676,15 +642,11 @@ We should distinguish these milestones:
 | Gazebo plugin execution                         | Not yet tested             |
 | Complete ArduPilot + Gazebo + ROS 2 integration | Not yet validated          |
 
-**Recommended next steps**
-
-I would first correct the two trailing-whitespace violations and rerun the affected lint check. That removes a trivial failure from the test results without touching the simulation logic.
+**Recommended next steps** I would first correct the two trailing-whitespace violations and rerun the affected lint check. That removes a trivial failure from the test results without touching the simulation logic.
 
 Then we can continue with broader integration testing while tracking the SDFormat compatibility question separately.
 
 I would **not** reinstall packages, update ArduPilot, or change SDFormat's joint-limit implementation in response to these failures.
-
-**Development journal: November 18, 2026**
 
 We've identified two distinct test failures:
 
@@ -699,9 +661,7 @@ We may have found ourselves two legitimate open-source contributions along the w
 
 **Your correction is exactly what we wanted.** ✅ The Git diff confirms you removed the two trailing-whitespace violations without changing the CMake logic, and the previously failing test now passes.
 
-**Regenerated command: Run the five Gazebo checks**
-
-The five checks belong to `ardupilot_gz_gazebo`. We can rerun that package along with `ardupilot_gazebo`, as we did previously.
+**Regenerated command: Run the five Gazebo checks** The five checks belong to `ardupilot_gz_gazebo`. We can rerun that package along with `ardupilot_gazebo`, as we did previously.
 
 From the workspace:
 
@@ -730,7 +690,7 @@ env \
         --return-code-on-test-failure
 ```
 
-**Where we stand**
+#### **Where we stand 2**
 
 | Milestone                                     | Status                           |
 | --------------------------------------------- | -------------------------------- |
@@ -744,7 +704,6 @@ env \
 | Runtime SITL + Gazebo integration             | Pending                          |
 | Upstream GitHub contribution                  | Planned                          |
 
-
 **Milestone: First locally resolved upstream source-quality issue.**
 
 We identified two trailing-whitespace violations in `ardupilot_gz_gazebo/CMakeLists.txt`, at lines 21 and 71.
@@ -757,10 +716,7 @@ Our next step is straightforward: **rerun the five Gazebo checks and confirm the
 
 And the GitHub contribution is becoming more tangible. We have an actual two-line patch, a reproducible failing test, and a passing result after the correction. That's a much better contribution than submitting something just because a linter looked offended. 🔧
 
-
 **Your five Gazebo code-quality checks now pass, and we're ready to expand testing toward the SITL/Gazebo integration.** ✅
-
-**Development journal: November 18, 2026**
 
 **Milestone: Gazebo package code-quality checks passed.**
 
@@ -777,8 +733,7 @@ Confirmed:
 
 We're close to the part where the simulated drone actually has to fly, rather than merely convince a series of compilers and linters that it deserves to exist. 🚁
 
-
-**ArduPilot/Gazebo test analysis: Two new failures identified 🔍**
+### **ArduPilot/Gazebo test analysis: Two new failures identified 🔍**
 
 I've examined your attached terminal output, including the individual test results and the aggregated `colcon test-result` report.
 
@@ -809,14 +764,1131 @@ And we've uncovered a potentially worthwhile second contribution to `ardupilot_g
 
 No dependency reinstallations, source-tree upgrades, or environment changes are justified by these findings.
 
+**Correction: Our next milestone is launching the simulated drone and validating the complete ArduPilot + Gazebo Harmonic + ROS 2 system at runtime.**
+
+We will postpone the remaining lint failures since we've established that they concern formatting and documentation conventions, not demonstrated defects in the simulation logic.
+
+We can preserve them in our open-source contribution backlog without allowing them to delay the larger AirByte robotics project.
+
+### **Full Gazebo runtime validation**
+
+There is an important distinction between **successfully launching the simulation** and **validating that the simulation works correctly**.
+
+The first is an action. The second is an engineering milestone.
+
+Our validation will progress through several levels:
+
+| Level              | Objective                  | Success criteria                                   |
+| ------------------ | -------------------------- | -------------------------------------------------- |
+| 1. Launch          | Start the simulation       | ROS 2 launch system starts the expected processes  |
+| 2. Gazebo          | Verify physics simulation  | Gazebo server loads the world and Iris vehicle     |
+| 3. ArduPilot SITL  | Verify flight controller   | SITL initializes and connects to the Gazebo plugin |
+| 4. ROS 2 / DDS     | Verify communication       | ROS 2 discovers live ArduPilot topics and services |
+| 5. Vehicle control | Verify simulated flight    | Vehicle can arm, take off, and respond to commands |
+| 6. Stability       | Verify sustained operation | Simulation and communications remain operational   |
+
+Only after these checks can we confidently say that our Gazebo integration is functional.
+
+**Open-source contribution backlog** We'll preserve the following findings for later work.
+
+| Repository                 | Issue                                                  | Status                              |
+| -------------------------- | ------------------------------------------------------ | ----------------------------------- |
+| `ArduPilot/ardupilot_wiki` | Incorrect `ardupilot_gz_applications` package name     | Verified, proposed documentation PR |
+| `ArduPilot/ardupilot_gz`   | Two trailing-whitespace violations in `CMakeLists.txt` | Fixed locally, tests passing        |
+| `ArduPilot/ardupilot_gz`   | Two Flake8 E501 violations                             | Documented                          |
+| `ArduPilot/ardupilot_gz`   | Sixteen PEP 257 docstring violations                   | Documented                          |
+| `ros/sdformat_urdf`        | Legacy SDF 1.7 joint-limit test fails with SDFormat 14 | Requires further investigation      |
+
+The SDFormat problem is separate from the source-formatting issues. It remains a genuine test assertion failure, so we'll continue tracking it rather than classifying it as a harmless linter complaint.
+
+When we're ready to contribute, we'll organize the changes into focused commits and pull requests against their respective upstream repositories.
+
+**Milestone completed: Initial build and automated-test investigation.**
+
+Confirmed:
+
+- ArduPilot/Gazebo workspace successfully compiled.
+- Gazebo integration package checks passed after the local formatting correction.
+- All 23 ArduPilot DDS tests passed.
+- Remaining Gazebo bringup failures are limited to Flake8 and PEP 257 checks.
+- The SDFormat joint-limit discrepancy remains unresolved.
+- No runtime Gazebo integration test has yet been completed.
+
+**New milestone: Launch and validate the Iris quadcopter in Gazebo Harmonic.**
+
+### **🚁 First Gazebo launch: What worked, and why the drone is missing**
+
+**We've made real progress. Gazebo Harmonic's server and GUI launched, ArduCopter SITL started, and ROS 2 discovered the Gazebo bridge.** This is our first successful multi-component runtime startup.
+
+However, the evidence points to a problem in the **robot visualization and TF pipeline**, and we still need to confirm that ArduCopter is actually exchanging simulation data with Gazebo.
+
+One finding stands out immediately:
+
+`robot_state_publisher` **is missing from your ROS 2 node list.**
+
+That's important because the ArduPilot launch configuration normally starts this node to publish the robot's coordinate-frame relationships.
+
+#### **What the results confirm**
+
+| Component                   | Evidence                                | Assessment                              |
+| --------------------------- | --------------------------------------- | --------------------------------------- |
+| Gazebo Harmonic server      | `gz sim -v4 -s -r`                      | Running                                 |
+| Gazebo GUI                  | `gz sim -v4 -g`                         | Running and rendering                   |
+| ArduCopter SITL             | `arducopter --model json`               | Process running                         |
+| micro-ROS agent             | UDP port 2019                           | Process running                         |
+| Gazebo model                | `/model/iris/pose` and related topics   | Iris appears to exist in the simulation |
+| ROS–Gazebo bridge           | `/ros_gz_bridge`                        | Node discovered                         |
+| TF relay                    | `/relay`                                | Node discovered                         |
+| RViz                        | `/rviz`                                 | Node discovered                         |
+| Robot state publisher       | Absent from node list                   | **Needs investigation**                 |
+| ArduPilot DDS communication | No unambiguous vehicle DDS topics shown | Not yet verified                        |
+
+**Our immediate troubleshooting sequence**
+In this order:
+
+1. Verify Iris exists and retrieve its pose using `gz model`.
+2. Confirm whether `robot_state_publisher` exists.
+3. Inspect `/gz/tf`, `/tf`, and `/tf_static`.
+4. Inspect the launch terminal for robot-description parsing errors.
+5. Verify that the ArduPilot DDS topics or services are present.
+
+**Keep the simulation running while collecting these observations.** None of these checks requires modifying your source code, rebuilding the workspace, or changing installed dependencies.
+
+**Milestone: First Gazebo Harmonic GUI launch achieved.**
+
+| Component                | Status                                                |
+| ------------------------ | ----------------------------------------------------- |
+| Gazebo server            | Running                                               |
+| Gazebo GUI               | Rendering successfully                                |
+| RViz GUI                 | Rendering, TF warning                                 |
+| Iris model               | Gazebo topics discovered; visual confirmation pending |
+| ArduCopter SITL          | Process running; simulation connection unverified     |
+| micro-ROS agent          | Process running; DDS session unverified               |
+| ROS–Gazebo bridge        | Node discovered                                       |
+| `robot_state_publisher`  | Missing from node list                                |
+| Full runtime integration | In progress                                           |
+
+**Most important finding:** The graphics windows are opening, including Gazebo under WSL2.
+
+Our immediate focus is no longer installing software. It's tracing the connections between the already-running components.
+
+#### **We found the primary problem: The Iris model cannot be loaded 🚁**
+
+Your latest diagnostics establish something we couldn't confirm before:
+
+**Gazebo is running, but the Iris model was never successfully spawned. The strongest evidence points to a model-resource resolution failure in `sdformat_urdf`, which causes `robot_state_publisher` to crash.**
+
+This also explains why RViz is complaining about missing transforms.
+
+The encouraging part is that we have a specific failure to investigate, rather than an unexplained rendering problem. And importantly, your Gazebo GUI is now working under WSL2.
+
+##### **Step A: Inspect the environment**
+
+From a WSL terminal:
+
+```bash
+cd ~/airbyte/ardu_gz_ws
+
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+echo "GZ_SIM_RESOURCE_PATH=$GZ_SIM_RESOURCE_PATH"
+echo "SDF_PATH=$SDF_PATH"
+```
+
+Then print the Gazebo resource paths separately:
+
+```bash
+printf '%s\n' "$GZ_SIM_RESOURCE_PATH" | tr ':' '\n'
+```
+
+We're looking for paths associated with:
+
+```bash
+ardupilot_gazebo
+ardupilot_gz_description
+ardupilot_gz_gazebo
+```
+
+We previously verified that the workspace built successfully, so I expect its installed model files to exist. However, we haven't confirmed the parser's resource configuration.
+
+##### **Step B: Verify the installed model files**
+
+First locate the package's installed share directory:
+
+```bash
+AP_GAZEBO_SHARE="$(ros2 pkg prefix --share ardupilot_gazebo)"
+
+echo "$AP_GAZEBO_SHARE"
+```
+
+Then inspect the model directories:
+
+```bash
+for model in iris_with_standoffs gimbal_small_3d iris_with_gimbal; do
+    file="$AP_GAZEBO_SHARE/models/$model/model.sdf"
+
+    if [ -f "$file" ]; then
+        echo "FOUND: $file"
+    else
+        echo "MISSING: $file"
+    fi
+done
+```
+
+This is read-only.
+
+If all three files exist, we'll have strong evidence that the failure is associated with resource resolution rather than missing model installations.
+
+If any are missing, we should investigate that specific package's installation before trying another launch.
+
+## Journal checkpoint: November 22, 2026
+
+**Milestone: First Gazebo runtime initialization failure isolated.**
+
+| Component                     | Current status                                    |
+| ----------------------------- | ------------------------------------------------- |
+| Gazebo Harmonic server        | Running                                           |
+| Gazebo GUI under WSL2         | Successfully rendered                             |
+| Runway world                  | Loaded                                            |
+| Iris model                    | **Not spawned**                                   |
+| ArduCopter SITL               | Started, waiting for simulation connection        |
+| `robot_state_publisher`       | **Crashes during SDF parsing**                    |
+| SDFormat model URI resolution | **Failed for two included models**                |
+| TF pipeline                   | No usable transforms observed                     |
+| RViz Fixed Frame `odom`       | Unavailable                                       |
+| Root-cause hypothesis         | Missing/incomplete SDFormat resource search paths |
+| Next validation               | Inspect resource paths and installed models       |
+
+We should also keep this separate from the earlier `sdformat_urdf` unit-test failure involving finite versus infinite joint limits. They involve the same package, but the evidence does not establish that they're causally related.
+
+### **🔍 We found what was missing from the resource paths**
+
+**Your latest output gives us a much more precise diagnosis. The model files exist, and `SDF_PATH` is populated, but both `SDF_PATH` and `GZ_SIM_RESOURCE_PATH` are missing a particular parent directory needed to resolve the `package://` URIs.**
+
+This explains why copying `GZ_SIM_RESOURCE_PATH` into `SDF_PATH` didn't fix the problem.
+
+I also found an independently documented instance of this exact ArduPilot/Gazebo failure, including the same two unresolved Iris model URIs. The reported fix was to add the ArduPilot Gazebo package's `share` parent directory to the resource search path.
+
+#### **The files exist, but the search paths don't match the URIs**
+
+##### **Verify the correct parent directory**
+
+Let's perform one final read-only verification before changing the environment.
+
+In your WSL terminal:
+
+```bash
+cd ~/airbyte/ardu_gz_ws
+
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+AP_GAZEBO_SHARE="$(ros2 pkg prefix --share ardupilot_gazebo)"
+
+AP_RESOURCE_ROOT="$(dirname "$AP_GAZEBO_SHARE")"
+
+echo "$AP_RESOURCE_ROOT"
+```
+
+The expected output is:
+
+```bash
+/home/sanperez313/airbyte/ardu_gz_ws/install/ardupilot_gazebo/share
+```
+
+Now verify that the URI's relative path resolves from this root:
+
+```bash
+test -f \
+    "$AP_RESOURCE_ROOT/ardupilot_gazebo/models/iris_with_standoffs/model.sdf" \
+    && echo "Iris model found"
+
+test -f \
+    "$AP_RESOURCE_ROOT/ardupilot_gazebo/models/gimbal_small_3d/model.sdf" \
+    && echo "Gimbal model found"
+```
+
+We expect:
+
+```bash
+Iris model found
+Gimbal model found
+```
+
+This establishes that we're adding the correct directory, rather than another path that merely looks plausible.
+
+##### **Apply the temporary environment fix**
+
+Assuming those checks succeed, I recommend modifying the two environment variables **only in the terminal from which you'll launch the simulation**.
+
+First, stop the existing simulation normally using `Ctrl+C`.
+
+Then execute:
+
+```bash
+cd ~/airbyte/ardu_gz_ws
+
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+export GZ_VERSION=harmonic
+
+AP_GAZEBO_SHARE="$(ros2 pkg prefix --share ardupilot_gazebo)"
+AP_RESOURCE_ROOT="$(dirname "$AP_GAZEBO_SHARE")"
+
+export GZ_SIM_RESOURCE_PATH="$AP_RESOURCE_ROOT${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
+
+export SDF_PATH="$AP_RESOURCE_ROOT${SDF_PATH:+:$SDF_PATH}"
+```
+
+This preserves the existing search paths while prepending the missing parent directory.
+
+We deliberately aren't replacing or deleting any of your existing entries.
+
+Verify:
+
+```bash
+printf 'GZ_SIM_RESOURCE_PATH:\n'
+printf '%s\n' "$GZ_SIM_RESOURCE_PATH" | tr ':' '\n'
+
+printf '\nSDF_PATH:\n'
+printf '%s\n' "$SDF_PATH" | tr ':' '\n'
+```
+
+You should now see the new entry:
+
+```bash
+.../install/ardupilot_gazebo/share
+```
+
+in **both variables**.
+
+Do not add these exports permanently to `.bashrc` yet. We should first validate that they resolve the issue.
+
+##### **Launch the simulation again 🚁**
+
+From the same terminal where you just exported those variables:
+
+```bash
+ros2 launch ardupilot_gz_bringup iris_runway.launch.py
+```
+
+We're looking for three specific improvements.
+
+**First:** `robot_state_publisher` should no longer report that it cannot find the two included models.
+
+**Second:** It should remain running rather than terminate with the `Unable to initialize urdf::model` exception.
+
+**Third:** The Iris should appear in Gazebo's Entity Tree.
+
+Once the launch has initialized, open another terminal and check:
+
+```bash
+gz model --list
+```
+
+We want to see:
+
+```bash
+Available models:
+    - runway
+    - iris
+```
+
+Then:
+
+```bash
+ros2 node list | grep robot_state_publisher
+timeout 10s ros2 topic echo /tf --once
+```
+
+**Milestone: Resource-path mismatch identified during first Gazebo runtime integration.**
+
+| Finding                                       | Status                           |
+| --------------------------------------------- | -------------------------------- |
+| Gazebo Harmonic server                        | Successfully starts              |
+| Gazebo GUI under WSL2                         | Successfully renders             |
+| Iris model files                              | All three verified on disk       |
+| Iris spawned in Gazebo                        | No                               |
+| `robot_state_publisher`                       | Crashes                          |
+| `sdformat_urdf` URI resolution                | Two model includes unresolved    |
+| `SDF_PATH` present                            | Confirmed                        |
+| `GZ_SIM_RESOURCE_PATH` present                | Confirmed                        |
+| Required `ardupilot_gazebo/share` search root | Missing from both variables      |
+| Proposed correction                           | Prepend missing parent directory |
+| Validation of correction                      | Pending                          |
+
+**Engineering lesson:** A populated environment variable does not guarantee that its paths are suitable for the resource URIs being resolved.
+
+This is particularly important in ROS 2 and Gazebo because multiple mechanisms coexist: the ROS package index, `package://` URIs, `model://` URIs, and Gazebo's resource search paths.
+
+The model files can be perfectly installed while a parser still fails to locate them because its search roots are configured at the wrong directory level.
+
+We're very close to identifying whether this is the final obstacle to spawning the drone. The code has compiled, the DDS tests have passed, Gazebo renders, and the missing resources are sitting exactly where they should be. We just need the resolver to know where to look. 🔧
+
+### **🚁 Milestone achieved: Iris is running in Gazebo Harmonic!**
+
+**We can officially record our first successful Iris model spawn in the AirByte Robotics Development Environment Journal.** This is a substantial milestone in our transition to ROS 2 and Gazebo Harmonic.
+
+#### **Milestone: First successful Iris simulation in Gazebo Harmonic**
+
+##### **Confirmed achievements**
+
+- Successfully launched Gazebo Harmonic 8.15.0 under WSL2 Ubuntu 22.04.
+- Gazebo GUI rendered successfully.
+- Corrected resource lookup by prepending the `ardupilot_gazebo/share` directory to `SDF_PATH` and `GZ_SIM_RESOURCE_PATH`.
+- Successfully spawned the Iris quadcopter.
+- Confirmed that `robot_state_publisher` remains operational.
+- Received a ROS 2 TF transform from `odom` to `base_link`.
+- Identified several nonfatal SDF, URDF, and graphical warnings.
+
+##### **Outstanding investigations**
+
+- Confirm sustained ArduCopter/Gazebo communication.
+- Verify ArduPilot DDS topics and services.
+- Validate actual IMU, odometry, GPS, and camera message streams.
+- Determine why RTF decreased from approximately 100% without Iris to approximately 56% with Iris.
+- Compare graphical and headless performance.
+- Retain previously documented source lint failures for future upstream contributions.
+
+##### **Next milestone**
+
+**Complete the first controlled flight in simulation.**
+
+Before issuing takeoff commands, we'll verify that ArduCopter has initialized properly, that its sensor feedback is updating, and that its control connection is stable.
+
+One final engineering distinction matters here: **model spawning is now validated, but full flight-control integration is not yet validated.** The first successful arm, takeoff, hover, and landing will establish that next level of functionality.
+
+For AirByte, that's the point where this environment becomes a genuinely useful flight-control development platform rather than a very elaborate way to display a quadcopter on a runway. 🚁
+
+### **🚁 AirByte SITL: GPU performance, memory, and readiness for our first takeoff**
+
+Your latest measurements are especially useful because they establish something we previously couldn't confirm:
+
+**Gazebo is using your NVIDIA RTX 4070 Laptop GPU through hardware-accelerated OpenGL, and your ArduPilot DDS interface is now publishing its topics and exposing its services.**
+
+We also have a much better picture of why Gazebo slows down when the Iris model is present.
+
+I agree with your decision to postpone the headless performance comparison and prioritize the first simulated flight. There are just a couple of checks worth performing before arming.
+
+Your environment is especially interesting because Gazebo runs through this graphics stack:
+
+```m
+Gazebo GUI / Ogre2
+        ↓
+OpenGL
+        ↓
+Mesa 23.2.1
+        ↓
+D3D12 graphics backend
+        ↓
+WSLg / Windows graphics stack
+        ↓
+NVIDIA RTX 4070 Laptop GPU
+```
+
+Your `glxinfo` output confirms:
+
+```bash
+Device: D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU)
+Accelerated: yes
+
+OpenGL renderer string:
+D3D12 (NVIDIA GeForce RTX 4070 Laptop GPU)
+```
+
+That is excellent news. We aren't relying on the CPU-only `llvmpipe` renderer.
+
+#### **Understanding your GPU's different memory capacities**
+
+You reported these values from Windows Task Manager:
+
+| Memory category          | Reported capacity |
+| ------------------------ | ----------------- |
+| Dedicated GPU memory     | **8 GB**          |
+| Shared GPU memory        | **18 GB**         |
+| GPU memory               | **26 GB**         |
+| Hardware-reserved memory | **244 MB**        |
+
+These categories do not all represent physical memory installed on your graphics card.
+
+## Journal checkpoint: November 23, 2026
+
+### **Milestone: GPU acceleration, ROS 2 sensor streaming, and DDS discovery validated**
+
+#### **Confirmed**
+
+- NVIDIA RTX 4070 Laptop GPU selected by Mesa D3D12.
+- Hardware-accelerated OpenGL verified.
+- Approximately 8 GB physical dedicated VRAM available.
+- NVIDIA GPU utilization measured at approximately 24–26%.
+- Gazebo GUI performs more responsively at its smaller window size.
+- Gazebo server RTF measured at approximately 60–75%, depending on observation.
+- IMU messages received at approximately 587 Hz.
+- Odometry messages received at approximately 31.9 Hz.
+- Camera images received at approximately 3 Hz.
+- ArduPilot DDS topics and services successfully discovered.
+- Gazebo server is the largest CPU consumer among the inspected simulation processes.
+
+#### **Deferred optimization work**
+
+- Headless versus graphical RTF comparison.
+- Controlled comparison of Gazebo GUI window sizes.
+- Investigation of the Gazebo GUI's approximately 9 GiB RSS.
+- Further CPU/GPU bottleneck profiling.
+- Camera update-rate optimization.
+- Detailed wall-clock versus simulation-time sensor-rate analysis.
+
+These are deferred investigations, not completed tests.
+
+#### **Next milestone: First successful simulated flight**
+
+Our immediate objective is to:
+
+1. Verify ArduPilot DDS status and pass prearm checks.
+2. Switch to GUIDED mode.
+3. Arm the Iris.
+4. Take off to approximately 2 meters.
+5. Observe stable hovering and complete a controlled landing.
+
+**My recommendation is to proceed with this first flight sequence.** Your environment is sufficiently functional to justify the experiment, and we've gathered useful performance baselines without introducing additional configuration changes.
+
+Once the Iris completes its first controlled takeoff and landing, we'll have validated something much more valuable than successful installation: **the complete command-to-flight-control loop between ROS 2, ArduPilot SITL, and Gazebo Harmonic.**
+
+**🚁 Milestone achieved: First successful ROS 2-controlled flight!**
+
+**We've now demonstrated the command-to-flight-control loop between ROS 2, ArduPilot SITL, and Gazebo Harmonic.**
+
+More importantly, we have evidence from three independent layers:
+
+- **ROS 2:** Services accepted the flight-mode changes.
+- **ArduPilot:** The flight controller reported successful arming and takeoff requests.
+- **Gazebo:** The aircraft actually ascended, with its position and velocity observable through the simulator.
+
+You also witnessed the complete sequence in both Gazebo and RViz.
+
+That's considerably stronger evidence than merely having the simulator launch successfully.
+
+**First successful ROS 2-controlled simulated flight**
+**Milestone achieved: Full ROS 2 → ArduPilot SITL → Gazebo Harmonic command-to-motion loop demonstrated.**
+
+Confirmed achievements:
+
+- ROS 2 service interfaces discovered with their expected types.
+- ArduPilot status and filtered-pose messages received.
+- Prearm check passed.
+- GUIDED mode successfully activated through DDS.
+- Motor arming accepted and confirmed by ArduPilot.
+- Takeoff request accepted.
+- Iris ascended to approximately 2.19 m in Gazebo.
+- Gazebo model pose and ROS 2 odometry were closely consistent.
+- Vehicle exhibited a stable hover during observation.
+- LAND mode successfully activated through DDS.
+- User visually confirmed a smooth descent and landing in Gazebo and RViz.
+
+**Remaining verification:** Capture the final `armed=false` and `flying=false` state after landing.
+
+#### **Next milestone: Simulated ArUco target acquisition**
+
+Our next development objective is to prepare a downward-facing camera and physical-scale ArUco marker inside Gazebo, then run AirByte's detector against the simulated image stream.
+
+Once detection and pose estimation are reliable, we'll progress to alignment and precision descent.
+
+##### **Overall assessment**
+
+I don't see a reason to delay precision-landing development. We have a working simulation, confirmed command acceptance, observable vehicle motion, and functioning ROS 2 sensor communication.
+
+The next meaningful step is **to inspect the camera configuration and build our first simulated ArUco landing target**.
+
+After spending this much effort getting ROS 2, Gazebo, DDS, and ArduPilot to agree on the existence of one quadcopter, we finally have the foundation to test the algorithms we actually care about. 🚁
+
+### **AirByte PL in ROS 2: Architecture and development blueprint**
+
+State Transitions Flowchart V0.1
+
+```mermaid
+flowchart TD
+    A([Mission authorized]) --> B[INACTIVE]
+    B -->|Begin PL sequence| C[SEARCHING]
+
+    C -->|Reliable target acquired| D[POSITION_ALIGN]
+    C -->|Insufficient observations| C
+
+    D -->|XY stable and within tolerance| E[ORIENTATION_ALIGN]
+    E -->|Yaw stable and within tolerance| F[VERIFY_ALIGNMENT]
+
+    F -->|XY or yaw outside tolerance| D
+    F -->|All alignment guards pass| G[PRECISION_DESCENT]
+
+    G -->|Landed state detected| H[VERIFY_LANDING]
+    H -->|Disarmed and not flying| I([MISSION_END])
+
+    D -->|Target lost or stale| J[HOLD]
+    E -->|Target lost or stale| J
+    F -->|Target lost or stale| J
+
+    J -->|Reacquisition permitted| C
+    J -->|Recovery timeout| K([ABORT])
+
+    C -->|Operator abort| K
+    G -.->|Descent fault or operator takeover| K
+```
+
+Initial test strategy
+
+**Phase A:** Deterministic sm tests using scripted observations and a mock vehicle adapter.
+
+**Phase B:** Closed-loop SITL tests using Gazebo vehicle pose and a virtual, fixed target pose.
+
+**Phase C:** Replace Gazebo-derived observations with simulated ArUco observations.
+
+**Phase D:** Integrate the downward-facing lidar and validate full ArduPilot precision descent.
+
+Acceptance criteria for v0.1
+
+The first version is complete when it can reliably traverse the intended states using scripted inputs, reject invalid transitions, handle target loss, prevent stale-data advancement, verify post-yaw alignment, and produce a reproducible transition log.
+
+No claim of physical positioning accuracy or precision-landing performance is made at this stage.
+
+#### **How Route 2 connects to the actual controllers**
+
+I'd separate the software into three interfaces:
+
+| Interface          | Responsibility                          | Initial implementation   |
+| ------------------ | --------------------------------------- | ------------------------ |
+| Observation source | Produces target pose/error and validity | Scripted input generator |
+| sm                 | Evaluates guards and performs sts       | Pure Python logic        |
+| Vehicle adapter    | Executes requested commands             | Mock command recorder    |
+
+The controllers remain separate from the sm.
+
+For example, our first scripted test could generate this progression:
+
+| Observation              | X error | Y error | Yaw error | Expected sm behavior                        |
+| ------------------------ | ------- | ------- | --------- | ------------------------------------------- |
+| Target absent            | Unknown | Unknown | Unknown   | Remain in `SEARCHING`                       |
+| Target reliably acquired | +0.50 m | -0.30 m | +15°      | Enter `POSITION_ALIGN`                      |
+| Position improving       | +0.20 m | -0.10 m | +15°      | Remain in `POSITION_ALIGN`                  |
+| Position stable          | +0.03 m | -0.02 m | +15°      | Enter `ORIENTATION_ALIGN`                   |
+| Yaw improving            | +0.03 m | -0.02 m | +5°       | Remain in `ORIENTATION_ALIGN`               |
+| Yaw aligned              | +0.04 m | -0.02 m | +1°       | Enter `VERIFY_ALIGNMENT`                    |
+| All errors stable        | +0.04 m | -0.02 m | +1°       | Authorize descent only if other guards pass |
+
+This is illustrative test data, not an actual measured flight.
+
+It lets us verify the exact sequence of decisions and whether the controllers are called under the right conditions.
+
+Then we'll add adverse scenarios: target loss, wrong marker IDs, stale observations, yaw wrapping near ±180°, command failure, and renewed XY error after rotating.
+
+**MAVROS or our own ROS 2-to-MAVLink interface?**
+
+I checked this because it could save us considerable development effort.
+
+**MAVROS already supports ROS 2 Humble.** The current ROS 2 implementation includes a `landing_target` plugin.
+
+Its documented interface accepts `mavros_msgs/msg/LandingTarget` messages and forwards the corresponding MAVLink `LANDING_TARGET` messages to the flight controller.
+
+That means we don't need to invent a complete MAVROS2 implementation.
+
+I would prioritize the existing MAVROS 2 interface over building our own MAVLink bridge.
+
+For now, we can continue using the ArduPilot DDS interfaces we've already validated for flight modes, arming, and other supported actions.
+
+When we reach actual PL integration, we can evaluate MAVROS's landing-target plugin against a narrower `pymavlink` implementation.
+
+The important architectural rule is that the sm should not care which transport sends `LANDING_TARGET`.
+
+It should request a target update through an interface, and the selected adapter should handle MAVLink serialization, transmission, and diagnostics.
+
+We'll also need to prevent competing control interfaces from issuing contradictory commands.
+
+That's a much smaller and more maintainable problem than rebuilding MAVROS.
+
+#### **Our immediate development order**
+
+I would now prioritize the work as follows:
+
+1. **Preserve the functioning environment.** Initialize the AirByte sim repository, export the exact upstream revisions, capture local modifications, and document the successful Iris flight.
+2. **Implement sm v0.1 independently.** Build a pure Python state-transition engine, scripted observation source, mock vehicle adapter, and automated tests.
+3. **Connect to Gazebo-derived errors.** Use the vehicle's simulated pose and a virtual landing target to validate actual closed-loop alignment.
+4. **Recover the legacy project.** Extract the `.ova` and identify reusable ArUco worlds, sensor SDFs, launch files, and controller logic.
+5. **Add realistic perception.** Integrate the downward-facing camera, ArUco marker, rangefinder, and MAVLink PL path.
+
+This is one implementation sequence with distinct validation gates. We don't need to solve all five stages at once.
+
+## Journal checkpoint: November 24, 2026
+
+**Milestone:** Transition from infrastructure validation to autonomous PL software development.
+
+**Confirmed previous achievement:** The ROS 2 → ArduPilot SITL → Gazebo Harmonic command-to-motion loop successfully controlled Iris through takeoff, hover, and landing.
+
+**Architectural decision:** Adopt Route 2, beginning with deterministic scripted observations, followed by Gazebo-derived closed-loop observations.
+
+**New artifacts:** Initial sm v0.1 specification, editable flowchart, and reproducible-environment repository scaffold.
+
+**Deferred:** Realistic lidar and camera simulation, ArUco world migration, headless performance benchmarking, and the remaining upstream lint contributions.
+
+**Important unresolved design decisions:** The exact coordinate-frame convention for lateral pose errors, controller command ownership, stable-alignment thresholds, and target-loss behavior during descent remain to be validated before closed-loop flight.
+
+Our next concrete task should be **preserving the current environment and implementing the sm's pure transition logic**.
+
+That's a sound foundation for developing increasingly sophisticated controllers without paying for mistakes in damaged hardware. And unlike the old `.ova` approach, we'll be able to inspect exactly what changed between each successful milestone.&#x20;
+
+### **AirByte: Git architecture, ROS 2 workspaces, and the PL communication pipeline**
+
+**Is our `ardu_gz_ws.repos` file basically a duplicate?**
+
+It will probably describe largely the same repository set, but it records something different.
+
+Compare their purposes:
+
+|                                   | AP wiki manifest                  | Our exact export             |
+| --------------------------------- | --------------------------------- | ---------------------------- |
+| Repository identities             | Yes                               | Yes                          |
+| Repository locations              | Yes                               | Yes                          |
+| Revisions                         | Defined by upstream manifest      | Actual checked-out revisions |
+| Tracks future upstream updates    | Depending on its revision entries | No, deliberately pinned      |
+| Preserves uncommitted edits       | No                                | No                           |
+| Records our WSL resource-path fix | No                                | No                           |
+| Documents our successful flight   | No                                | No                           |
+
+The export is useful because a branch's latest commit can change between today and a future installation.
+
+If you rebuild a year from now using only the installation tutorial, the resulting source revisions may differ.
+
+With our exact export, we can recreate the source checkout much more precisely, provided the referenced commits remain accessible.
+
+#### **Creating the workspace Git repo**
+
+I will be reusing my `Robotics-UAV-PL` repository, organizing the legacy files and new sim work into separate directories, and keeping that repository alongside `ardu_gz_ws`.
+
+The project has a natural division:
+
+- **Legacy work:** ROS 1, Gazebo Classic, original ArUco environments, models, and launch files.
+- **Current work:** ROS 2 Humble, Gazebo Harmonic, ArduPilot SITL, controllers, sm, and tests.
+
+These belong to the same engineering effort, even though the underlying simulation technologies differ.
+
+**Git organization:**
+
+```m
+~/airbyte/
+│
+├── ardu_gz_ws/                  ← Existing, working ROS 2 workspace
+│   ├── src/
+│   │   ├── ardupilot/
+│   │   ├── ardupilot_gz/
+│   │   ├── ardupilot_gazebo/
+│   │   ├── ros_gz/
+│   │   └── ...
+│   ├── build/
+│   ├── install/
+│   └── log/
+│
+└── Robotics-UAV-PL/             ← Your Git repository
+    ├── .git/
+    ├── README.md
+    │
+    ├── legacy/
+    │   ├── models/
+    │   ├── worlds/
+    │   ├── launch/
+    │   └── ...
+    │
+    └── sim/
+        ├── docs/
+        ├── env/
+        ├── scripts/
+        ├── patches/
+        ├── tests/
+        └── ...
+```
+
+The directories under `legacy/` are illustrative. We should preserve the original paths of the existing files until we've inspected their dependencies.
+
+**The `Robotics-UAV-PL` repository would be the authoritative source for our own PL application, tests, documentation, and simulation assets.**
+
+Meanwhile, `ardu_gz_ws` remains the existing environment where we build and run upstream ArduPilot/Gazebo packages.
+
+I keep these as siblings rather than putting one inside the other.
+
+This is a conventional and maintainable approach.
+
+**What happens when we develop ROS 2 packages?**
+
+Eventually, we'll want our PL implementation to be a genuine ROS 2 package, with `package.xml`, launch files, and tests.
+
+At that point, I recommend creating a small, separate application workspace **inside our own Git repository**:
+
+```m
+Robotics-UAV-PL/
+└── sim/
+    └── ros_ws/
+        ├── src/
+        │   └── airbyte_pl/
+        │       ├── package.xml
+        │       ├── setup.py
+        │       ├── airbyte_pl/
+        │       └── test/
+        │
+        ├── build/       ← Git-ignored
+        ├── install/     ← Git-ignored
+        └── log/         ← Git-ignored
+```
+
+Then our environment would have three layers:
+
+```mermaid
+flowchart TB
+    A["AirByte application overlay
+    Robotics-UAV-PL/sim/ros_ws/install"]
+    B["ArduPilot/Gazebo overlay
+    ardu_gz_ws/install"]
+    C["ROS 2 Humble underlay
+    /opt/ros/humble"]
+
+    A -->|Built against and sources| B
+    B -->|Built against and sources| C
+```
+
+We will build it with the existing environment sourced:
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/airbyte/ardu_gz_ws/install/setup.bash
+
+cd ~/airbyte/Robotics-UAV-PL/sim/ros_ws
+
+colcon build
+```
+
+And use it by sourcing the layers in order:
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/airbyte/ardu_gz_ws/install/setup.bash
+source ~/airbyte/Robotics-UAV-PL/sim/ros_ws/install/setup.bash
+```
+
+This is cleaner than mixing our application code into the ArduPilot source workspace.
+
+It also means we can rebuild our PL application repeatedly without unnecessarily rebuilding ArduPilot or Gazebo.
+
+**One important detail:** We'll configure `.gitignore` to exclude the generated `build/`, `install/`, and `log/` directories, while tracking the ROS package's source files.
+
+We don't need to create this additional workspace today. Our first sm implementation can begin as a normal, ROS-independent Python package with unit tests.
+
+**What role will AP DDS play in the ROS 2-to-MAVLink PL pipeline?**
+
+This is the other major architectural question, and it's important because we now have **two communication systems capable of interacting with the same flight controller**.
+
+They serve different purposes.
+
+**AP DDS is not automatically a MAVLink bridge:**
+
+Your current sim has a native AP DDS interface, which we already used successfully.
+
+It exposes ROS 2 topics such as:
+
+```bash
+/ap/v1/status
+/ap/v1/pose/filtered
+/ap/v1/imu/experimental/data
+/ap/v1/twist/filtered
+```
+
+And services such as:
+
+```bash
+/ap/v1/mode_switch
+/ap/v1/arm_motors
+/ap/v1/experimental/takeoff
+```
+
+AP DDS maps selected ArduPilot capabilities into ROS 2 interfaces. The official interface documentation describes sensor data, filtered pose, control topics, and command services.
+
+But the currently documented interfaces do **not** provide a dedicated ROS 2 `LANDING_TARGET` subscription.
+
+Therefore, we should not assume that publishing target pose errors over AP DDS will cause ArduPilot's precision-landing library to receive them.
+
+#### **Where MAVROS fits**
+
+MAVROS provides a ROS 2-to-MAVLink bridge.
+
+Its existing `landing_target` plugin subscribes to ROS 2 target messages and creates MAVLink `LANDING_TARGET` messages for the flight controller. It supports both a raw `mavros_msgs/msg/LandingTarget` interface and a pose-based interface.&#x20;
+
+[MAVROS a MAVLink to ROS2 bridge](https://www.google.com/s2/favicons?domain=https://mavros.readthedocs.io\&sz=32)
+
+This gives us the following architecture:
+
+```mermaid
+flowchart TD
+    A["Scripted pose generator
+    Later: Gazebo truth or ArUco"] --> B["Target observation adapter"]
+
+    B --> C["AirByte PL state machine"]
+
+    C --> D["Position and yaw controllers"]
+    C --> E["AP DDS adapter"]
+    E --> F["Mode changes, status and other
+    supported ROS 2 commands"]
+
+    B --> G["Landing target adapter"]
+    G --> H["MAVROS 2 landing_target plugin"]
+    H --> I["MAVLink LANDING_TARGET"]
+
+    F --> J["ArduPilot SITL"]
+    I --> J
+
+    J --> K["Flight control and PL subsystem"]
+    K --> L["Gazebo vehicle dynamics"]
+    L --> A
+```
+
+There are two important design choices here.
+
+**First, AP DDS remains useful even when we introduce MAVROS.**
+
+It can provide vehicle status, pose, mode control, arming state, and other supported telemetry. This means our application doesn't need to abandon the interfaces we've already validated.
+
+**Second, the landing-target adapter should be independent of the sm.**
+
+Our sm should decide *when* target measurements are valid and whether PL should be active.
+
+The adapter should handle the transport-specific work of converting those observations into the representation expected by ArduPilot.
+
+For example:
+
+```python
+observation = TargetObservation(error_x_m=0.12, error_y_m=-0.08, error_yaw_deg=4.0, distance_m=2.5, valid=True,)
+```
+
+This object is illustrative, not a finalized interface.
+
+The landing-target adapter would convert the relevant target geometry into MAVLink's required coordinate frame and units.
+
+It would not simply copy `error_x_m`, `error_y_m`, and `error_yaw_deg` into arbitrary MAVLink fields.
+
+A target-relative yaw error used by our orientation controller is not equivalent to every `LANDING_TARGET` field. MAVLink has specific semantics for target angles, position, distance, frame, and validity.
+
+We'll define those transformations explicitly before enabling actual PL descent.
+
+**Does AP DDS participate in creating `LANDING_TARGET`?**
+
+**Not directly in the architecture I recommend.**
+
+It participates in supervisory control and telemetry:
+
+- Reporting flight-controller state.
+- Confirming mode changes.
+- Providing status for sm guards.
+- Issuing supported movement or navigation commands when appropriate.
+
+The MAVLink adapter handles `LANDING_TARGET` publication.
+
+That is a clean separation of responsibilities.
+
+**One issue we'll need to manage:**  Two control interfaces
+
+Using AP DDS and MAVROS simultaneously is technically reasonable, but we need a clear command-ownership policy.
+
+For example, during a PL operation:
+
+- The sm authorizes a flight-mode change through AP DDS.
+- The landing-target adapter publishes measurements through MAVROS.
+- ArduPilot controls the aircraft using the active flight mode and those measurements.
+
+We should avoid having independent ROS 2 components issue contradictory flight-mode or movement commands.
+
+Also, MAVROS will need its own MAVLink connection to SITL. Your current launch already runs MAVProxy with UDP outputs, so we'll inspect those endpoints and their routing before selecting a MAVROS connection string.
+
+We should not assume that the existing `/ap/v1/` topics are themselves a MAVLink transport.
+
+That is far more valuable than reproducing commands already maintained upstream.
+
+**Final architectural recommendation:**
+
+We've now separated three things that should remain independent.
+
+| Component                             | Where it lives                             | Version control strategy             |
+| ------------------------------------- | ------------------------------------------ | ------------------------------------ |
+| AP and Gazebo upstream source         | `~/airbyte/ardu_gz_ws/src/`                | Individual upstream Git repositories |
+| AirByte's PL software                 | `~/airbyte/Robotics-UAV-PL/`               | Your existing GitHub repository      |
+| Environment configuration and journal | `Robotics-UAV-PL/sim/env/` and `sim/docs/` | Versioned alongside the PL project   |
+
+As we begin developing the controllers, our application will initially be able to run outside the existing ROS workspace.
+
+Later, when we create the ROS 2 package, we'll build it as a small application overlay that depends on the already-built ArduPilot/Gazebo overlay.
+
+For communication, we'll use AP DDS for supported flight-controller telemetry and commands, and an adapter such as MAVROS 2 for MAVLink `LANDING_TARGET` publication.
+
+And for preserving the environment, we'll keep exact source revisions, a short record of deviations from the AP wiki, and the journal documenting our successful tests.
+
+**My preferred immediate sequence is to resolve the small upstream CMake contribution first, organize the existing `Robotics-UAV-PL` repository, then implement our first independently testable sm.**
+
+That gives us clean source control before the PL code starts growing, without disrupting the working sim environment.
+
+### **AirByte's Current Architecture**
+
+```mermaid
+flowchart TD
+    A["VideoStream
+    Camera acquisition thread"] --> B["ArucoDetector
+    Vision processing thread"]
+
+    B --> C["Pose errors"]
+    B --> D["Detection statistics"]
+    B --> E["Selected marker"]
+    B --> F["MAVLink LANDING_TARGET"]
+
+    C --> G["testThreadPL
+    Main thread and state machine"]
+    D --> G
+    E --> G
+
+    G --> H["Position alignment"]
+    G --> I["Orientation alignment"]
+    G --> J["Flight modes and mission control"]
+
+    F --> K["DroneKit / ArduPilot"]
+    H --> K
+    I --> K
+    J --> K
+```
+
+#### **Target Division**
+
+The `ArucoDetector` class currently does much more than detect, i.e., it does a lot more than simply call `cv2.aruco.detectMarkers()`.
+
+It owns camera acquisition, marker selection, pose estimation, detection statistics, a worker thread, and MAVLink landing-target transmission. It even stores the PL state.
+
+Consequently, I need to improve the architecture by separating those responsibilities. Hence, our targeted division of tasks could be the following:
+
+| Component | Responsibility |
+| -------------------------------------- | ----------------------------------------------- |
+| video_stream.py | Acquire and timestamp camera frames |
+| aruco_detector.py | Detect markers and estimate target pose |
+| perception_worker.py | Coordinate perception updates and publish observations |
+| state_machine.py | Own the PL state and evaluate sts |
+| position_controller.py | Execute lateral-alignment strategy |
+| orientation_controller.py | Execute yaw-alignment strategy |
+| landing_target_adapter.py | Convert validated observations into MAVLink messages |
+| vehicle_adapter.py | Abstract DroneKit, DDS, and mock vehicle operations |
+
+This allows the perception worker to be replaced by a synthetic observation generator without changing the sm.
+
+#### **Target Command Verification Policy**
+
+I will be giving each controller a command lifecycle with three distinct stages.
+
+```mermaid
+flowchart TD
+    A["State machine requests action"] --> B["Controller issues command"]
+    B --> C{"Command accepted?"}
+
+    C -->|No| D["Retry, recover or abort"]
+    C -->|Yes| E["Wait for new telemetry or observations"]
+
+    E --> F{"Goal achieved?"}
+    F -->|No, within timeout| E
+    F -->|Timeout| D
+
+    F -->|Yes| G{"Stable for required period?"}
+    G -->|No| E
+    G -->|Yes| H["Authorize state transition"]
+```
+
+Notice that accepting a command is not the same as reaching the desired state.
+
+For example, when AP acknowledges a `MAV_CMD_CONDITION_YAW` command, it tells us whether the command was accepted. It does not prove that the vehicle has completed its rotation.
+
+We therefore need **state-specific completion evidence**.
+
+| Controller action | Command acceptance | Completion evidence |
+| --- | --- | --- |
+| Switch to GUIDED | DDS service returns success | Fresh AP status reports GUIDED |
+| Enable precision loiter | Switching/activation request succeeds | Required flight mode and precision-loiter state confirmed where observable |
+| Align position | Position-control operation accepted/active | Fresh X/Y errors remain within tolerance |
+| Align yaw | Yaw command accepted | Fresh yaw error within tolerance, with low angular velocity |
+| Begin PL descent | LAND request accepted | Actual descent begins and remains authorized |
+| Finish landing | LAND command accepted | Landed/not-flying state confirmed and disarmed |
+
+##### **A concrete example: Orientation alignment**
+
+Suppose the drone observes:
+
+```python
+yaw_deg = 18.0
+```
+
+The sm enters `ORIENTATION_ALIGN`.
+
+Our orientation controller issues the appropriate yaw command and records:
+
+```python
+command_issued_at = time.monotonic()
+```
+
+The controller then waits for post-command observations.
+
+Imagine receiving the following measurements:
+
+Paste this over the tab-separated block at lines 1837–1843:
+
+| Observation | Yaw error | Interpretation |
+| --- | --- | --- |
+| Before command | +18.0° | Alignment required |
+| After command | +12.0° | Improving |
+| After command | +5.0° | Improving |
+| After command | +1.5° | Within provisional tolerance |
+| After command | +1.2° | Still aligned |
+| After command | +0.9° | Still aligned |
+
+Ask mode is still on, so this is the formatted table only. Switch to Agent mode if you want it written into the file.
+
+We could require several consecutive, fresh observations inside the tolerance before authorizing the next state.
+
+Those measurements must genuinely be newer than the command. We also need to avoid mixing ROS simulated timestamps with Python's monotonic clock without a defined conversion.
+
+##### **Proposed Implementation Pattern**
+
+```python
+from dataclasses import dataclass
+from enum import Enum, auto
 
 
+class CommandStatus(Enum):
+    IDLE = auto()
+    PENDING = auto()
+    ACCEPTED = auto()
+    REJECTED = auto()
+    COMPLETED = auto()
+    TIMED_OUT = auto()
 
 
+@dataclass
+class CommandExecution:
+    command_id: int
+    status: CommandStatus
+    issued_at: float
+    completed_at: float | None = None
+```
 
+This is an initial representation, not a complete flight-command implementation.
 
+The controller manages the command lifecycle. The sm decides whether the resulting evidence permits a transition.
 
+E.g.,
 
+```python
+if (
+    orientation_command.status == CommandStatus.ACCEPTED
+    and observation_is_fresh
+    and yaw_error_within_tolerance
+    and yaw_alignment_is_stable
+):
+    orientation_command.status = CommandStatus.COMPLETED
+```
 
-
-
+In the actual implementation, stable alignment would be calculated over multiple new observations, not from a single Boolean.
