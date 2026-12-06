@@ -1,124 +1,128 @@
-# AirByte Precision Landing State Machine
+# AirByte Precision Landing (Robotics-UAV-PL)
 
-**Specification:** v0.1  
-**Status:** Proposed architecture  
-**Environment:** ROS 2 Humble + Gazebo Harmonic + ArduPilot SITL  
-**Initial approach:** Route 2, synthetic observations
+**Status:** Active development; simulation-first refactor of AirByte's autonomous precision-landing software.  
+**Primary platforms:** ArduPilot ArduCopter SITL, Gazebo Harmonic, ROS 2 Humble, and the project's local DroneKit fork.  
+**Last reviewed:** 2026-11-29.
 
-## Objective
+## Purpose
 
-Develop a deterministic, testable State Machine that coordinates target acquisition, lateral positioning, yaw alignment, alignment verification, precision descent, and mission completion.
+Robotics-UAV-PL is the next iteration of AirByte Aviation's computer-vision-guided UAV precision-landing system. It separates the *behavior we want to test* (state transitions, control logic, and pose-error interpretation) from the *mechanism used to command a vehicle* (DroneKit/MAVLink today, with ROS 2 interfaces as appropriate).
 
-The State Machine must be independent of the perception mechanism producing its target observations.
+The immediate goal is to develop and test against ArduPilot SITL in Gazebo before repeating experiments on the physical DJI F450 / Pixhawk 6C / Raspberry Pi 5 aircraft. The existing HeirDrop implementation is valuable reference material, not yet a production-ready specification of the new state machine.
 
-Initial testing will use scripted pose errors and a mock vehicle adapter. Subsequent testing will integrate Gazebo-derived observations, real vehicle movement in SITL, and eventually camera-based ArUco detection.
+## Local development layout
 
-The project's natural division:
-- Legacy work: ROS 1, Gazebo Classic, original ArUco environments, models, and launch files.
-- Current work: ROS 2 Humble, Gazebo Harmonic, ArduPilot SITL, controllers, State Machine, and tests.
+The repositories and workspaces are **siblings or neighbors, not nested dependencies**:
 
-## State definitions
+```text
+~/airbyte/
+├── ardu_gz_ws/                 # Existing ROS 2 + Gazebo + ArduPilot SITL workspace
+├── ardu_ws/                    # Earlier ROS 2 / ArduPilot workspace; retained separately
+└── dk/
+    ├── dronekit-python/       # Locally modified DroneKit source
+    ├── HeirDrop/              # Legacy flight / precision-landing implementation
+    └── Robotics-UAV-PL/       # This repository
+        ├── README.md
+        └── sim/
+            └── env/
+                ├── README.md
+                └── ardu_gz_ws.repos
+```
 
-| State | Purpose |
-|---|---|
-| `INACTIVE` | Wait for mission authorization. No automated movement. |
-| `SEARCHING` | Acquire a reliable target observation and validate marker identity. |
-| `POSITION_ALIGN` | Reduce lateral X/Y error using the position controller. |
-| `ORIENTATION_ALIGN` | Reduce yaw error using the orientation controller. |
-| `VERIFY_ALIGNMENT` | Confirm X/Y and yaw remain aligned after orientation changes. |
-| `PRECISION_DESCENT` | Initiate and monitor ArduPilot precision descent. |
-| `VERIFY_LANDING` | Verify touchdown and the disarmed/not-flying state. |
-| `MISSION_END` | Record successful completion and terminate mission processing. |
-| `HOLD` | Prevent further autonomous transitions when pre-descent observations become invalid. |
-| `ABORT` | Stop automated mission processing and transfer control according to a defined safety policy. |
+This tree shows the *currently agreed locations and documentation paths*. Other source, test, and simulation directories will be added as the refactor progresses. Do not copy `ardu_gz_ws` or `dronekit-python` into this Git repository simply to make imports work.
 
-`INACTIVE` is the pre-mission state. `SEARCHING` is the first active PL state.
+## Architecture and boundaries
 
-## Target observation interface
+```text
+Perception / pose estimates (future ROS 2 topic or local interface)
+                            |
+                         State machine
+                            |
+                +-----------+-----------+
+                |                       |
+       Position controller       Orientation controller
+                |                       |
+                +-----------+-----------+
+                            |
+                  Vehicle adapter (planned)
+                            |
+                  DroneKit / MAVLink
+                            |
+                      ArduPilot SITL
+                            |
+                     Gazebo Harmonic
+```
 
-The State Machine consumes an observation containing:
+- **Pure state-machine tests:** Test states, predicates, thresholds, and transitions without a running vehicle or a DroneKit import.
+- **Vehicle-adapter / command tests:** Test actual connection, parameter reads, mode requests, RC overrides / auxiliary functions, yaw commands, and telemetry against SITL.
+- **Integrated simulation tests:** Test real vehicle movement with ROS 2 / Gazebo, followed later by camera observations, target handling, and `LANDING_TARGET` integration.
 
-- Observation timestamp and unique sequence number.
-- Observation source: `scripted`, `gz_truth`, or `aruco`.
-- Marker ID and detection status.
-- X and Y target-relative position errors.
-- Signed yaw error in degrees.
-- Range/altitude measurement and validity.
-- Detection quality and confidence information.
+ROS 2 DDS and MAVLink serve different roles. Do not assume every MAVLink command used by the legacy application already has an equivalent supported ROS 2 service. A DroneKit interface is an intentional near-term bridge, not an architecture violation.
 
-All quantities must have explicit units and coordinate-frame definitions.
+## Command lifecycle (agreed design pattern; implementation pending)
 
-The existing use of `pose.z` as yaw error will be replaced at the interface boundary by the explicit field `error_yaw_deg`. Altitude and range remain separate quantities.
+A controller owns the lifecycle of each requested action:
 
-## Transition rules
+1. **Issued:** A command or setting was transmitted.
+2. **Accepted / acted upon:** Protocol evidence or relevant vehicle telemetry shows the command was processed. A `COMMAND_ACK` can help for commands that generate one; an ACK alone does not prove physical completion.
+3. **Goal verified:** Independent telemetry (e.g. flight mode, heading error, position error, or RC/AUX status) meets a defined success criterion for an appropriate dwell time.
 
-### SEARCHING → POSITION_ALIGN
+The state machine permits a transition only after receiving evidence of the required controller outcome. Timeouts and failures must be explicit. This contract is planned, **not yet implemented**.
 
-Requires a fresh observation stream, correct marker identity, and sufficient detection reliability.
+## Getting started: current short path
 
-Provisional acquisition gate: 18 successful observations among 20 new observations.
+Read [`sim/env/README.md`](sim/env/README.md) before changing the working simulation environment. For an initial DroneKit smoke test:
 
-### POSITION_ALIGN → ORIENTATION_ALIGN
+1. Launch the existing Gazebo / ArduPilot SITL scenario in the validated ROS 2 workspace:
 
-Requires lateral X/Y errors within configurable tolerances and sustained stable alignment.
+   ```bash
+   cd ~/airbyte/ardu_gz_ws
+   source /opt/ros/humble/setup.bash
+   export GZ_VERSION=harmonic
+   source install/setup.bash
+   ros2 launch ardupilot_gz_bringup iris_runway.launch.py
+   ```
 
-Issuing a position command does not satisfy this transition.
+2. In **another terminal** using the Python interpreter intended for the DroneKit test, inspect the installation without reinstalling:
 
-### ORIENTATION_ALIGN → VERIFY_ALIGNMENT
+   ```bash
+   python -m pip list --editable
+   python -m pip show dronekit
+   python -c 'import sys, dronekit; print(sys.executable); print(dronekit.__file__)'
+   ```
 
-Requires yaw error within tolerance using new observations acquired after the yaw command.
+3. If the local editable install is missing *in that interpreter*, install it there:
 
-### VERIFY_ALIGNMENT → PRECISION_DESCENT
+   ```bash
+   python -m pip install -e ~/airbyte/dk/dronekit-python
+   ```
 
-Requires stable X/Y and yaw alignment, valid sensor information, appropriate vehicle mode and health, and authorization to descend.
+4. Connect to a **free** MAVProxy output UDP port (historically `127.0.0.1:14550` and `127.0.0.1:14551`) and verify heartbeats / telemetry. Do not share one UDP listening port between competing client processes. See the environment guide for a minimal read-only script.
 
-If position alignment has degraded, transition back to `POSITION_ALIGN`.
+5. Test commands in isolation: mode reporting and changes, RC/AUX behavior, and `MAV_CMD_CONDITION_YAW` in **GUIDED**. Precision Loiter is a **LOITER-mode** function, not the yaw-controller command itself.
 
-### PRECISION_DESCENT → VERIFY_LANDING
+## Near-term test milestones
 
-Requires authoritative indications that the vehicle has landed. Distance alone is insufficient.
+- [ ] Confirm Python interpreter and local editable DroneKit source path.
+- [ ] Connect one DroneKit client to a dedicated SITL MAVLink output port and inspect telemetry.
+- [ ] Read and, only if necessary, configure SITL's `RC7_OPTION` for Precision Loiter (`39`); check for duplicate AUX option assignments.
+- [ ] Verify the difference between an RC channel override and actual activation of the associated auxiliary function. Clean up overrides on exit.
+- [ ] Test Guided-mode `MAV_CMD_CONDITION_YAW`, with measured heading and wraparound-aware error rather than merely checking send success.
+- [ ] Test Loiter/Precision-Loiter activation **without asserting target tracking** until simulated `LANDING_TARGET` observations exist.
+- [ ] Implement the controller command lifecycle and adapter interface.
+- [ ] Port state-machine logic carefully from the legacy test branch; treat the divergent live branch as design context rather than blindly merging it.
 
-### VERIFY_LANDING → MISSION_END
+## Reference material and environment provenance
 
-Requires confirmation that the vehicle is no longer flying and is disarmed.
+- Legacy project: `~/airbyte/dk/HeirDrop/`.
+- Local DroneKit fork: `~/airbyte/dk/dronekit-python/`.
+- Simulation source workspace: `~/airbyte/ardu_gz_ws/`.
+- Environment validation, commands, caveats: [`sim/env/README.md`](sim/env/README.md).
+- Exact source checkout manifest: [`sim/env/ardu_gz_ws.repos`](sim/env/ardu_gz_ws.repos). **Initially a placeholder**. Replace it with `vcs export --exact src` from the actual workspace before claiming reproducibility.
+- [ArduPilot Guided-mode commands](https://ardupilot.org/dev/docs/copter-commands-in-guided-mode.html)
+- [ArduPilot Precision Landing and Loiter](https://ardupilot.org/copter/docs/precision-landing-and-loiter.html)
+- [Upstream ardupilot_gz](https://github.com/ArduPilot/ardupilot_gz)
 
-See the following flow charts for helpful visualizations of the 1. State Machine and 2. the state transitions in simulation/docs/pl-sm-flow-v0.2.png and simulation/docs/pl-sm-sts-flow-v0.1.png, respectively.
+## Safety and scope
 
-## Failure policies
-
-Stale, missing, malformed, or mismatched observations must not authorize movement or state advancement.
-
-Before descent, target loss leads to a defined HOLD/reacquisition policy.
-
-During descent, target-loss handling must respect the configured ArduPilot PL behavior. The State Machine must not blindly change modes or disarm an airborne vehicle.
-
-All autonomous actuator commands are disabled by default outside a verified SITL test environment.
-
-## Initial test strategy
-
-**Phase A:** Deterministic State Machine tests using scripted observations and a mock vehicle adapter.
-
-**Phase B:** Closed-loop SITL tests using Gazebo vehicle pose and a virtual, fixed target pose.
-
-**Phase C:** Replace Gazebo-derived observations with simulated ArUco observations.
-
-**Phase D:** Integrate the downward-facing lidar and validate full ArduPilot precision descent.
-
-## Acceptance criteria for v0.1
-
-The first version is complete when it can reliably traverse the intended states using scripted inputs, reject invalid transitions, handle target loss, prevent stale-data advancement, verify post-yaw alignment, and produce a reproducible transition log.
-
-No claim of physical positioning accuracy or precision-landing performance is made at this stage.
-
-
-
-
-
-
-
-
-
-
-
-
-
+Simulation success does not authorize copying a test sequence straight onto the real aircraft. RC overrides and flight-mode commands must be scoped to SITL during initial development, have explicit cleanup, and eventually include flight-state, arming, failsafe, and authority checks for real hardware. Do not use the historical live branch as a flight-ready reference without revalidation.
