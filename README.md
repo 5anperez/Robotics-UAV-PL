@@ -17,13 +17,15 @@ The repositories and workspaces are **siblings or neighbors, not nested dependen
 ```text
 ~/airbyte/
 ├── ardu_gz_ws/                 # Existing ROS 2 + Gazebo + ArduPilot SITL workspace
-├── ardu_ws/                    # Earlier ROS 2 / ArduPilot workspace; retained separately
-└── dk/
-    ├── dronekit-python/       # Locally modified DroneKit source
-    ├── HeirDrop/              # Legacy flight / precision-landing implementation
-    └── Robotics-UAV-PL/       # This repository
-        ├── README.md
-        └── sim/
+.
+.
+.
+├── dk/
+|   ├── dronekit-python/       # DroneKit source: AirByte's 'modernized' branch
+|   ├── HeirDrop/              # Physical precision-landing implementation
+.   └── Robotics-UAV-PL/       # Digital precision-landing implementation (This repository)
+.       ├── README.md
+.       └── sim/
             └── env/
                 ├── README.md
                 └── ardu_gz_ws.repos

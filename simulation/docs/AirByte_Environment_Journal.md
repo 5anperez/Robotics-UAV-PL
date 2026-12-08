@@ -2011,3 +2011,47 @@ All autonomous actuator commands are disabled by default outside a verified SITL
 The first version is complete when it can reliably traverse the intended states using scripted inputs, reject invalid transitions, handle target loss, prevent stale-data advancement, verify post-yaw alignment, and produce a reproducible transition log.
 
 No claim of physical positioning accuracy or precision-landing performance is made at this stage.
+
+### **Milestone: DroneKit-connected SITL and first controller-level test implementation**
+
+**Objective:** Adapt AirByte's legacy yaw and precision-loiter controllers to a controlled ROS 2 Humble / Gazebo Harmonic / ArduPilot SITL development workflow while retaining a pure state-machine architecture.
+
+#### Confirmed observations
+
+- Local DroneKit `2.9.2` is installed editable in `~/airbyte/dk/venv` from `~/airbyte/dk/dronekit-python`.
+- User confirmed that read-only DroneKit connections succeed on both loopback UDP ports `14550` and `14551` with `iris_runway.launch.py`.
+- Existing flight-control scripts and diagrams have been preserved in the GitHub `Robotics-UAV-PL` repo under `legacy/` and `simulation/docs/`.
+- The current orientation controller's `align_orientation()` returns `None` and prints success even when the inner heading wait times out; the intended Boolean result was not propagated.
+- Field DataFlash evidence for the RC7 Precision Loiter override: `RC7_OPTION=39`, `RCIN.C7=2000`, `RCI2.OMask=64` (the channel-7 override bit is set).
+
+#### Revised scope and decisions
+
+- **Position-controller first-stage SITL test**: request/verify LOITER, RC3 throttle safety, RC7 override activation, RC7 release and associated telemetry/log attribution. No simulated marker target or `LANDING_TARGET` required for this command-path test. Lateral position convergence remains an independent later milestone.
+- **Orientation-controller first-stage SITL test**: inject a signed yaw error; request/confirm GUIDED; send `MAV_CMD_CONDITION_YAW`; verify sustained convergence of the vehicle's heading. This does not yet prove marker-relative yaw alignment.
+- Preserve the command lifecycle: command requested/sent, acceptance/observed state, goal evidence. The state machine independently decides whether a transition is authorized.
+- Prefer AirByte-specific SITL `.parm` overrides over changing upstream `ardupilot_gazebo` parameter files. Validate final effective settings because saved SITL EEPROM can override defaults.
+- Clear DroneKit overrides with `None` instead of a second PWM command. Safely manage the fallback input when clearing RC3.
+
+#### Source review findings
+
+- `testThreadPL.py` currently sets `SEARCH_MIN_SAMPLES=150` and `SEARCH_MIN_SUCCESS_RATE=.90`. The journal's earlier 18-of-20 gate is a **proposal**, not the latest implemented value.
+- Position-error distances from `arucoDetector.py` are in **centimeters**, angular image errors in **radians**, and yaw error in **degrees**. The live branch's use of `z` for yaw is inconsistent with the current four-field distance tuple `(x,y,z,yaw)`.
+- ArUco observation freshness and stable-time requirements are not yet implemented; threshold values cannot be inferred from the source.
+- The yaw estimator's differing small-marker and large-marker frame transformations require a controlled sign-consistency test.
+
+#### Work completed in this checkpoint
+
+- Generated `simulation/controllers/orientationController.py` v0.3: preserved callable `align_orientation(vehicle,yaw_deg)` with a Boolean that means **heading verified**, plus detailed status reporting, bounded mode/heading waits, input validation and airborne prerequisite.
+- Added seven focused unit tests; all seven passed using a fake vehicle/MAVLink backend. This is not a SITL flight result.
+- Added a guarded SITL test script that commands GUIDED, arm, takeoff, yaw, and LAND only with an explicit `--sitl-only` option and a loopback UDP endpoint.
+- Prepared the neon-roadmap v0.3 design and a detailed controller-review document.
+
+#### Next empirical checkpoint
+
+1. Execute the guarded yaw test in the **actual running Iris SITL instance** and record initial heading, target, post-command heading, reported mode, timeout status, and final disarm.
+2. Confirm marker-yaw sign by controlled positive/negative rotations before connecting camera pose to the SM.
+3. Prepare the AirByte parameter overlay and inspect final `RC7_OPTION`, `RC9_OPTION`, RC calibration, and available RC telemetry.
+4. Implement the position-controller command sequence and verify overrides using live MAVLink and SITL DataFlash log evidence.
+5. Keep the high-level `POSITION_ALIGN -> ORIENTATION_ALIGN` gate dependent on separate fresh/stable position observations, not merely on the RC7 activation success.
+
+**Checkpoint classification:** DroneKit↔SITL read-only communication confirmed; yaw controller unit-tested; live SITL yaw movement and RC7 command-attribution testing still pending.
