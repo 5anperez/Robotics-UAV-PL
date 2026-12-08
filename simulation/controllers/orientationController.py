@@ -1,4 +1,5 @@
-"""AirByte orientation controller (v0.3, SITL-first).
+"""
+AirByte orientation controller (v0.3, SITL-first).
 
 Adapted from the user's mode_3 implementation.  The public align_orientation()
 returns True ONLY when an airborne vehicle in GUIDED reaches and sustains the
@@ -62,6 +63,9 @@ def get_current_heading_deg(vehicle: Vehicle) -> float | None:
 
 @dataclass(frozen=True, slots=True)
 class AlignmentPlan:
+    """
+    The plan to execute.
+    """
     initial_heading_deg: float
     measured_yaw_deg: float
     speed_deg_s: float
@@ -70,26 +74,45 @@ class AlignmentPlan:
     direction: int
 
     @classmethod
-    def from_measurement(cls, initial_heading_deg: float,
-                         measured_yaw_deg: float, speed_deg_s: float) -> "AlignmentPlan":
-        if not all(_finite_number(x) for x in
-                   (initial_heading_deg, measured_yaw_deg, speed_deg_s)):
+    def from_measurement(
+        cls, initial_heading_deg: float,
+        measured_yaw_deg: float, speed_deg_s: float
+    ) -> "AlignmentPlan":
+        """
+        Get some initial values.
+        """
+        # Value validation
+        if not all(
+            _finite_number(value=x) for x in
+            (initial_heading_deg, measured_yaw_deg, speed_deg_s)
+        ):
             raise ValueError("All alignment inputs must be finite numbers")
+
+        # The marker's coord sys. spans this range exclusively.
         if not -180.0 <= measured_yaw_deg < 180.0:
             raise ValueError("Marker-relative yaw must be in [-180,180) degrees")
+
+        # Max speed
         if not 0 < speed_deg_s <= 90.0:
             raise ValueError("Yaw speed must be in (0,90] deg/s")
+
+        # 
         return cls(
-            initial_heading_deg=wrap360_deg(initial_heading_deg),
+            initial_heading_deg=wrap360_deg(degrees=initial_heading_deg),
             measured_yaw_deg=measured_yaw_deg,
             speed_deg_s=speed_deg_s,
-            target_heading_deg=wrap360_deg(initial_heading_deg + measured_yaw_deg),
+            target_heading_deg=wrap360_deg(degrees=initial_heading_deg + measured_yaw_deg),
             magnitude_deg=abs(measured_yaw_deg),
             direction=CCW if measured_yaw_deg < 0 else CW,
         )
+    # from_measurement()
+# AlignmentPlan
 
 
 class OrientationStatus(Enum):
+    """
+    Denotess the current command's status.
+    """
     INVALID_INPUT = auto()
     NOT_AIRBORNE = auto()
     MODE_TIMEOUT = auto()
@@ -97,10 +120,14 @@ class OrientationStatus(Enum):
     SEND_FAILED = auto()
     HEADING_TIMEOUT = auto()
     HEADING_VERIFIED = auto()
+# OrientationStatus
 
 
 @dataclass(frozen=True, slots=True)
 class OrientationResult:
+    """
+    To report the command's outcome in detail.
+    """
     status: OrientationStatus
     reason: str
     mode_confirmed: bool = False
@@ -114,7 +141,10 @@ class OrientationResult:
 
     @property
     def success(self) -> bool:
+        """Executes if all variables are satisfied"""
         return self.status is OrientationStatus.HEADING_VERIFIED
+    # success()
+# OrientationResult
 
 
 def _airborne(vehicle: Vehicle, min_altitude_m: float) -> bool:
