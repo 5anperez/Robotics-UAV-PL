@@ -13,6 +13,7 @@ Usage (Launch ROS 2/Gazebo Iris first):
 Note that passing '--sitl-only' is what sets it to true, since we require that acknowledgement. 
 
 NOTE(s):
+
 - Lines 25-26 import the orientation controller. Line 25 puts 'simulation/controllers' at the front of Python's import path so the next line, line 26, can import orientationController. Path(__file__) is this file 'simulation/tests/controllerUnitTests.py'. The '.resolve()' method turns that into an absolute path. Then, '.parents[1]' walks up two directories, from tests/ to simulation/. Appending 'controllers' gives simulation/controllers. sys.path is the list of directories Python searches when you import a module. insert(0, ...) puts that directory first, ahead of the current directory and the standard library paths. The code can then do 'from orientationController import align_orientation_detailed' even though orientationController.py is not inside tests/ and the package is not installed.
 
 - For the argparser within main(), action='store_true' means: omit the flag and the value is False; include it and the value is True.
@@ -31,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'controllers'))
 from orientationController import align_orientation_detailed
 
 
-def wait_until(predicate: Callable[[], bool], timeout_s: float = 30.0, dt: float = 0.25) -> bool:
+def wait_until(
+    predicate: Callable[[], bool], timeout_s: float = 30.0, dt: float = 0.25
+) -> bool:
     """
     Wait until a predicate is true or a timeout occurs.
 
