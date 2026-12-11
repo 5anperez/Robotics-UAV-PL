@@ -1,7 +1,7 @@
 """
 A SITL-Threaded ArUco marker detector for the precision-landing mock perception pipeline.
 
-The goal is for the sitl-detector to mock the real detector by providing synthetic pose errors and stats to the sitl-threaded PL state machine.  
+The goal is for the sitl-detector to mock the real detector by publishing a stream of synthetic observations for the sitl-threaded PL state machine to subscribe to.  
 
 Typical use::
 
@@ -77,10 +77,6 @@ END_TIME = 0
 # Constants: Computer Vision (camera, opencv, and markers)
 # -----------------------------------------------------------------------------
 
-# TODO: TURN THIS INTO AN INPUT OPTION!!!
-# DISPLAY_CAM_FEED = False
-DISPLAY_CAM_FEED = True
-
 # Container of candidate markers
 IDs = ''
 
@@ -125,18 +121,7 @@ DETECTION_HEIGHTS = [       # ∈ meters
 # NOTE: AM ≡ ArUco Marker: 
 # AM1 = 21, AM2 = 6, and AM3 = 27.
 
-# Modify the x, y, z, axes length and thickness when detecting the small marker
-AM1_AXES_LENGTH = 2
-AM1_AXES_THICKNESS = 3
-AM2_AXES_LENGTH = 5
-AM2_AXES_THICKNESS = 4
-AM3_AXES_LENGTH = 10
-AM3_AXES_THICKNESS = 5
-AXES_BY_ID = {
-    AM1_ID: (AM1_AXES_LENGTH, AM1_AXES_THICKNESS),
-    AM2_ID: (AM2_AXES_LENGTH, AM2_AXES_THICKNESS),
-    AM3_ID: (AM3_AXES_LENGTH, AM3_AXES_THICKNESS)
-}
+
 
 
 
@@ -198,8 +183,22 @@ class ArucoObservation:
     x_error: float | None
     y_error: float | None
     yaw_error: float | None
-    timestamp: float
+    timestamp: float        # to establish age
+    sequence: int           # to distinguish observations
 # ArucoObservation
+
+@dataclass(frozen=True)
+class SyntheticObservation:
+    """One immutable result published by :class:`ArucoDetector`."""
+    detected: bool
+    marker_id: int
+    # synthetic target position, in cm
+    x_error: float | None
+    y_error: float | None
+    yaw_error: float | None
+    timestamp: float        # to establish age
+    sequence: int           # to distinguish observations
+# SyntheticObservation
 
 
 
@@ -238,6 +237,9 @@ class SITLArucoDetector:
     def __init__(
         self,
         vehicle: Vehicle,
+        current_marker: ArucoMarker(),
+        inputs: SyntheticObservation(),
+        publish_rate_hz: float,
         name: str = "SITLArucoDetector",
     ) -> None:
         """
@@ -254,6 +256,8 @@ class SITLArucoDetector:
         # Logistical members
         self.vehicle = vehicle
         self.name = name
+        self.pub_rate_hz = publish_rate_hz
+        self.synthetic_inputs = SyntheticObservation(inputs.x_error, ...)
 
         # NOTE: ONCE YOU REFACTOR THE PLSTATE ENUM, INIT THIS
         # self._landing_target_enabled: bool
@@ -268,8 +272,8 @@ class SITLArucoDetector:
         # Timestamped fixed-size rolling window: (Timestamp, is_detected)
         self._detect_window: deque[tuple[float, bool]] = deque[tuple[float, bool]](maxlen=150)
 
-        # Detection component members 
-        self._current_marker: ArucoMarker = ArucoMarker()
+        # Detection component members
+        self._current_marker: ArucoMarker = current_marker
         # NOTE: TO GET IMMUTABLE BEHAVIOR BY DEFAULT, USE A TUPLE INSTEAD OF A LIST
         self._pose_error_angles: PoseError = (None, None, None, None)
         self._pose_error_distances: PoseError = (None, None, None, None)
@@ -281,14 +285,6 @@ class SITLArucoDetector:
         self._stop_event = Event()
         self._thread: Thread | None = None
         self._closed: bool = False
-        
-
-        # NOTE THAT YOU MIGHT HAVE TO CHANGE THE NAMES OF THESE TO SOMETHING LIKE: last_found_log and last_not_found_log, IF YOU NEED TO CREATE MORE THROTTLE TIMERS IN FUTURE.
-        # NOTE THAT MAYBE YOU SHOULD JUST CENTRALIZE THEM BOTH INTO A METHOD AND MODEL IT AFTER _record_detection, AND PASS IT THE detected FLAG...
-        # Throttle timers
-        self._last_pose_log: float = 0.0        # throttle pose logging
-        self._last_success_log: float = 0.0     # throttle found count logging
-        self._last_fail_log: float = 0.0        # throttle not found count logging
         return
     # __init__()
 
@@ -382,87 +378,6 @@ class SITLArucoDetector:
 
 
 
-    # NOTE: THAT THIS METHOD NEEDS TO SIMULATE THE MESSAGE BEING SENT, OR CAN THIS STILL RUN LIKE NORMAL WITHOUT ANY NEGATIVE SIDE EFFECTS?
-    def _send_land_message(
-        self, x: float, y: float, marker_id: int, marker_size: float
-    ) -> None:
-        """
-        Creates and sends a landing target MAVLink message, 
-        which is wrapped in a dronekit method to perform a precision landing.
-        """
-        msg = self.vehicle.message_factory.landing_target_encode(
-            0, marker_id,                                   # time_usec, target_num
-            mavutil.mavlink.MAV_FRAME_BODY_OFFSET_NED,      # frame
-            x, y,                                           # angle_x, angle_y
-            self.vehicle.rangefinder.distance,              # distance to target
-            marker_size, marker_size                        # size_x, size_y
-        )
-        self.vehicle.send_mavlink(message=msg)
-        return None
-    # _send_land_message()
-
-
-
-    # NOTE THAT THIS CAN BE A PURE MOCK METHOD SUCH THAT IT CAN PROB. JUST BE DRIVEN BY A RANDOM NUMBER GENERATOR TO PROVIDE SYNTHETIC VALUES, E.G., ANGLE ERRORS. IF SO, THEN MOST OF THESE CALCULATIONS CAN BE OMITTED!
-    def _get_angle_error(self, ret: list, corners: list) -> list:
-        """
-        Generates a synthetic error in the angle that spans the vector 
-        between the camera and the marker's center by extracting 
-        the rotation and translation vectors and their components.
-
-        Args:
-            ret (list): The rotation and translation vectors.
-            corners (list): The corners of the detected marker.
-
-        Returns:
-            list: The error in the angle that spans the vector 
-            between the camera and the marker's center.
-        """
-        # Extract the rotation and translation vectors in cm.
-        # ret[0] gets rvec, ret[0][0] gets the first marker, 
-        # ret[0][0,0] gets its vector, and ret[0][0,0,:] gets 
-        # all of rvec's components. The same goes for tvec. 
-        (rvec, tvec) = (ret[0][0, 0, :], ret[1][0, 0, :])
-
-        # To align the the center of image with the center of the marker,
-        # take the avg of the corner coords.
-        # To get the center of the aruco marker, then use the offsets to
-        # align with the center of the image.
-        first_layer = corners[0]
-        corner_points = first_layer[0]
-        x_avg = np.mean([point[0] for point in corner_points])
-        y_avg = np.mean([point[1] for point in corner_points])
-        x_theta = ((x_avg - (HORIZONTAL_RES / 2)) * (X_ANGULAR_RES))
-        y_theta = ((y_avg - (VERTICAL_RES / 2)) * (Y_ANGULAR_RES))
-
-        # Yaw rotation vector → yaw rotation matrix
-        rmat, _ = cv2.Rodrigues(rvec.reshape(3,1))  # marker → camera
-
-        # Inverse (transpose): camera → marker (position).
-        rmat_T = rmat.T
-
-        # ZYX Euler; yaw about Z
-        yawRotation_rad = 0.0
-        yawRotation_deg = 0.0
-        if ID_TO_FIND == AM2_ID: # ID = 06 (AM2)
-            yawRotation_rad = np.arctan2(rmat_T[1,0], rmat_T[0,0]) # ∈ [+180°, -180°]
-        else:
-            # -I x rmat (reflection): camera → marker (orientation).
-            neg_identity = np.array(
-                [[-1, 0, 0],
-                [0, -1, 0],
-                [0, 0, -1]],
-                dtype=np.float32
-            )
-            R = neg_identity @ rmat_T # matrix multiply
-            yawRotation_rad = np.arctan2(R[1,0], R[0,0]) # ∈ [+180°, -180°]
-        yawRotation_deg = float(np.degrees(yawRotation_rad))
-
-        return [[x_theta, y_theta], [rvec, tvec], yawRotation_deg]
-    # _get_angle_error()
-
-
-
 
     def _print_stats(
         self, img: np.ndarray, corners: list, vecs: list, yaw_deg: float
@@ -498,67 +413,6 @@ class SITLArucoDetector:
             f"Found: {self._found_count}, "
             f"Not Found: {self._not_found_count}"
         )
-
-        # NOTE THAT MOST OF THIS LOGIC CAN BE COMMENTED OUT FOR NOW BC WE ARE NOT USING OPENCV YET... BUT YOU SHOULD NOT OMIT THE LOGIC SINCE WE WILL INVOKE IT LATER AND USE THIS!
-        # if DISPLAY_CAM_FEED:
-        #     # Opencv method to draw and display a border 
-        #     # around detected markers (modify the raw image)
-        #     aruco.drawDetectedMarkers(image=img, corners=corners)
-
-        #     # Draw the axes of the world/object coordinate system w.r.t. to the camera frame. X is drawn in red, Y in green, and Z in blue.
-        #     axisLength, axisThickness = AXES_BY_ID.get(
-        #         ID_TO_FIND, AXES_BY_ID[AM3_ID]
-        #     )
-        #     cv2.drawFrameAxes(
-        #         image=img, 
-        #         cameraMatrix=CAM_MATRIX, 
-        #         distCoeffs=CAM_DISTORTION, 
-        #         rvec=rvec, 
-        #         tvec=tvec, 
-        #         length=axisLength,
-        #         thickness=axisThickness
-        #     )
-            
-        #     # Display the stats of the detected marker.
-        #     cv2.putText(
-        #         img, 
-        #         marker_position1, 
-        #         STATS_POS1, 
-        #         STATS_FONT, 
-        #         STATS_FONT_SCALE, 
-        #         STATS_FONT_COLOR_RED, 
-        #         thickness=STATS_FONT_THICKNESS
-        #     )
-        #     cv2.putText(
-        #         img, 
-        #         marker_position2, 
-        #         STATS_POS2, 
-        #         STATS_FONT, 
-        #         STATS_FONT_SCALE, 
-        #         STATS_FONT_COLOR_RED, 
-        #         thickness=STATS_FONT_THICKNESS
-        #     )
-        #     cv2.putText(
-        #         img, 
-        #         marker_orientation1, 
-        #         STATS_POS3, 
-        #         STATS_FONT, 
-        #         STATS_FONT_SCALE, 
-        #         STATS_FONT_COLOR_RED, 
-        #         thickness=STATS_FONT_THICKNESS
-        #     )
-        #     cv2.putText(
-        #         img, 
-        #         marker_orientation2b, 
-        #         STATS_POS4, 
-        #         STATS_FONT, 
-        #         STATS_FONT_SCALE, 
-        #         STATS_FONT_COLOR_RED, 
-        #         thickness=STATS_FONT_THICKNESS
-        #     )
-            
-        #     # Display the actual image.
-        #     cv2.imshow(winname='ARUCO DETECTION', mat=img)
         
         # Print the derived marker coords to the terminal: 
         # part of my baseline print stream
@@ -570,180 +424,30 @@ class SITLArucoDetector:
 
         # NOTE THAT OUR IMMEDIATE GOAL IS TO GET THIS WORKING IN GAZEBO!!
         self._publish_pose_error_distances((x, y, z, yaw_deg))
-
-        # Log pose diagnostics twice every minute.
-        now = time.monotonic()
-        if ((now - self._last_pose_log) >= LOG_THROTTLE):
-            logger.debug(
-                "Position: x = %.2f, y = %.2f, z = %.2f, Orientation yaw = %.2f ",
-                x, y, z, yaw_deg,
-            )
-            logger.debug(
-                "Found: %d, Not found: %d",
-                self._found_count,
-                self._not_found_count,
-            )
-            self._last_pose_log = now
-
         return None
     # print_stats()
 
 
 
     def _marker_detector(self) -> None:
-        """
-        Performs a mock detection sequence to generate synthetic pose errors and observations.
+        """Publish deterministic synthetic marker observations."""
 
-        Args:
-            vehicle (Vehicle): The vehicle object, i.e., the SITL drone.
-
-        Returns:
-            None
-        """
-        global START_TIME
-        global ID_TO_FIND, IDs_TO_FIND, IDs
-        global CURRENT_MARKER_SIZE, FIRST_AM_SWITCH, FIRST_AM_DETECTION
-
-        # For frame freshness checks
-        previous_frame = None
+        publish_rate_hz = 10.0
+        period_s = 1.0 / publish_rate_hz
         
         # Stop when the main thread sends the signal
-        while not self._stop_event.is_set(): 
-            if self._total_runs == 0:
-                logger.debug("First detector() run!!")
-                START_TIME = time.monotonic()
-                FIRST_AM_SWITCH = True
+        while not self._stop_event.is_set():
+            # Extract the synthetic target position
+            x_error = self.synthetic_inputs.x_error
             
-            # Enable each marker's detection range
-            # based on the current rangefinder reading.
-            currAlt = self.vehicle.rangefinder.distance
+            # Synthetic marker-relative yaw, in degrees.
+            yaw_error = self.synthetic_inputs.yaw_error
             
-            # NOTE: CENTRALIZE THIS MARKER SWITCH LOGIC!
-            # Set the marker size and id to find based on the current altitude.
-            # The 1st case is when below 1m, and need to find the small marker
-            # and the 2nd case is when above 1m and detecting the big one.
-            if (currAlt <= DETECTION_HEIGHTS[1]):       # ≤ 0.5 | 1.25 | 1.5m | 2.0m
-                # We need to slow down landing to reliably detect the smaller marker 
-                if FIRST_AM_SWITCH:
-                    self.vehicle.parameters['LAND_SPEED'] = 10 
-                    time.sleep(0.25)
-                    FIRST_AM_SWITCH = False
-                CURRENT_MARKER_SIZE = MARKER_SIZES[1]   # 4.67 cm
-                ID_TO_FIND = IDs_TO_FIND[1]             # ID = 06 (AM2)
-            else:                                       # > 2.0 m    
-                CURRENT_MARKER_SIZE = MARKER_SIZES[2]   # 40 cm
-                ID_TO_FIND = IDs_TO_FIND[2]             # ID = 27 (AM3)
-
-            # Read in the camera's frame
-            greyFrame = self.cam.read_videoStream()
-
-            # Invariant: Perform a frame freshness check to confirm one new 
-            # camera frame was analyzed and classified.
-            if greyFrame is None or greyFrame is previous_frame:
-                self._stop_event.wait(0.001)
-                continue
-
-            previous_frame = greyFrame
             
-            # Begin image processing
-            IDs = ''
-            corners, IDs, rejected = aruco.detectMarkers(
-                image=greyFrame, 
-                dictionary=ARUCO_DICT, 
-                parameters=ARUCO_PARAMS
-            )
+            self._publish_observation()
+            self._record_detection(True) # append to rolling window
+            self._stop_event.wait(period_s)
 
-            # NOTE: DO I REALLY NEED TO CHECK FOR "NONE" HERE OR IS THAT REDUNDANT?
-            if (IDs is not None) and (ID_TO_FIND in IDs):
-                
-                # Begin pose estimation
-                idx = np.where(IDs == ID_TO_FIND)[0]
-                corners_single = [corners[idx[0]]]
-                ret = aruco.estimatePoseSingleMarkers(
-                    corners_single, 
-                    CURRENT_MARKER_SIZE, 
-                    CAM_MATRIX, 
-                    CAM_DISTORTION
-                )
-                
-                # Convert offsets to angles for the mavlink message.
-                (error_angles, vecs, yaw_deg) = self._get_angle_error(
-                    ret=ret,
-                    corners=corners_single
-                )
-                # The angles that MAVLink requires
-                x_theta = error_angles[0]
-                y_theta = error_angles[1]
-
-                # NOTE THAT ONCE YOU REFACTOR THE PLSTATE ENUM, REFACTOR THIS AS WELL:
-                # if self._landing_target_enabled:
-                #     self._send_land_message(...)
-                # THAT WILL BE OUR NEW MAV MSG GATE TO REPLACE THE ONE BELOW!!!!
-                
-                # These are the specific states that require the LAND MAVLink msg.
-                if self.get_PLState() in {
-                    PLState.POSITION_ALIGN, 
-                    PLState.PRECISION_DESCENT, 
-                    PLState.TEST_PL
-                }:
-                    self._send_land_message(
-                        x_theta, y_theta, ID_TO_FIND, CURRENT_MARKER_SIZE
-                    )
-
-                # NOTE THAT YOU MIGHT NEED TO RETURN THE POSE FROM PRINT_STATS AND PUBLISH ITS X, Y, AND Z INSTEAD OF THETA ANGLES!!
-                self._publish_pose_error_angles((x_theta, y_theta, yaw_deg, None))
-                self._record_detection(True) # append to rolling window
-                self._print_stats(
-                    greyFrame,
-                    corners_single,
-                    vecs,
-                    yaw_deg
-                )
-
-                # NOTE: Using INFO is correct if you deliberately want the two-Hz pose sample in the terminal. Use DEBUG if you want it only in the file. FOR NOW, I THINK THIS IS GOOD FOR TESTING BC I STILL NEED/WANT MY BASELINE PRINT STREAM, THE OG PRINT STREAM, SO I LEFT IT HARDCODED. ITS IN PRINT_STATS. ONCE I GET FAMILIAR WITH THE LOG SYS. THEN I WILL OMIT ALL HARDCODED PRINTS!
-
-                # Print success to the terminal: 
-                # part of my baseline print stream
-                print('-' * PRINT_WIDTH)
-                print(f"\nFOUND MARKER {ID_TO_FIND}!!!\n")
-                print('-' * PRINT_WIDTH)
-
-                # Log pose diagnostics twice every minute.
-                now = time.monotonic()
-                if ((now - self._last_success_log) >= LOG_THROTTLE):
-                    logger.debug(
-                        "Found marker %d!!! xTheta = %.2f yTheta = %.2f yaw_deg = %.2f",
-                        ID_TO_FIND, x_theta, y_theta, yaw_deg,
-                    )
-                    self._last_success_log = now
-                
-            else: # Failure branch
-                self._publish_pose_error_angles((None, None, None, None))
-                self._publish_pose_error_distances((None, None, None, None))
-                self._record_detection(False)
-
-                # Print failure to the terminal: 
-                # part of my baseline print stream
-                print('-' * PRINT_WIDTH)
-                print(f"\nSearching for marker: {ID_TO_FIND} because altitude is {currAlt}\n")
-                print('-' * PRINT_WIDTH)
-
-                # Log search fail diagnostics twice every minute.
-                now = time.monotonic()
-                if now - self._last_fail_log >= LOG_THROTTLE:
-                    logger.debug(
-                        "Searching for marker %d because altitude is: %.2f...",
-                        ID_TO_FIND,
-                        currAlt,
-                    )
-                    self._last_fail_log = now
-                
-            # Close the camera feed window manually 
-            if DISPLAY_CAM_FEED and cv2.waitKey(1) & 0xFF == ord('q'):
-                # NOTE THAT I ORIGINALLY JUST HAD THE BREK-STATEMENT HERE, BUT NOW I ADDED THE STOP EVENT... IS THAT APPROPRIATE????
-                # self.stop()
-                break
-            
         return None
     # marker_detector()
 

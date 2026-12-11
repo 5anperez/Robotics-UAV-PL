@@ -24,7 +24,7 @@ flowchart TD
 
 
 
-pl-sm-stst-flow-v0.1.png:
+
 flowchart TD
     A([Mission authorized]) --> B[INACTIVE]
     B -->|Begin PL sequence| C[SEARCHING]
@@ -80,6 +80,96 @@ flowchart TD
 
 
 
+
+NOTE that I put this one here bc I really like the format, e.g., the colors, etc. Same goes for the two flowcharts below this one!
+flowchart TD
+    A["SITL ArduCopter + Gazebo"] --> B["DroneKit Vehicle"]
+    C["sitl_arucoDetector.py"] --> D["Synthetic observation"]
+    D --> E["sitl_testThreadPL.py"]
+    B --> E
+
+    E --> F{"State machine"}
+    F --> G["SEARCHING"]
+    G --> H["POSITION_ALIGN"]
+    H --> I["ORIENTATION_ALIGN"]
+    I --> J["align_orientation_detailed()"]
+    J --> K["MAV_CMD_CONDITION_YAW"]
+    K --> A
+    J --> L["OrientationResult"]
+    L --> F
+
+    F --> M["VERIFY_ALIGNMENT"]
+
+    classDef blue fill:#062a49,stroke:#00aaff,color:#ffffff
+    classDef green fill:#063c21,stroke:#39e879,color:#ffffff
+    class A,B,C,D,E,J,K,L blue
+    class F,G,H,I,M green
+
+
+
+
+
+
+
+flowchart TD
+    A["Launch ArduPilot SITL + Gazebo"] --> B["Connect DroneKit"]
+    B --> C["GUIDED + Arm + Takeoff"]
+    C --> D["Start synthetic detector"]
+    D --> E["Receive fresh observation"]
+    E --> F{"Target acquired?"}
+
+    F -->|No| E
+    F -->|Yes| G["POSITION_ALIGN"]
+    G --> H{"Synthetic X/Y aligned?"}
+
+    H -->|No| I["Remain in position test state"]
+    H -->|Yes| J["ORIENTATION_ALIGN"]
+
+    J --> K["Read synthetic yaw = +20°"]
+    K --> L["Call align_orientation_detailed"]
+    L --> M{"Heading verified?"}
+
+    M -->|No| N["Record failure or HOLD"]
+    M -->|Yes| O["Record controller success"]
+    O --> P["Inject new synthetic yaw = 0°"]
+    P --> Q{"New observation confirms alignment?"}
+
+    Q -->|Yes| R["VERIFY_ALIGNMENT"]
+    Q -->|No| N
+
+    R --> S["End test and request LAND"]
+
+    classDef blue fill:#062a49,stroke:#00aaff,color:#ffffff
+    classDef green fill:#063c21,stroke:#39e879,color:#ffffff
+    class A,B,C,D,E,G,J,K,L,O,P blue
+    class R,S green
+
+
+
+
+
+
+
+
+flowchart TD
+    A["Start synthetic detector"] --> B["SEARCHING"]
+    B --> C["Receive pose and statistics"]
+    C --> D{"150 samples and 90% success?"}
+    D -->|No| B
+    D -->|Yes| E["POSITION_ALIGN"]
+    E --> F{"X and Y within tolerance?"}
+    F -->|No| G["Remain in position alignment"]
+    F -->|Yes| H["ORIENTATION_ALIGN"]
+    H --> I["Call align_orientation_detailed"]
+    I --> J{"Result.success?"}
+    J -->|No| K["Report failure and stop test"]
+    J -->|Yes| L["Record successful yaw test"]
+    L --> M["Request LAND and monitor disarm"]
+
+    classDef state fill:#043b20,stroke:#4cff83,color:#ffffff
+    classDef action fill:#062747,stroke:#00afff,color:#ffffff
+    class B,E,H state
+    class A,C,G,I,K,L,M action
 
 
 

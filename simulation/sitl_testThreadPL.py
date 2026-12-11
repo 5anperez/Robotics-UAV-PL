@@ -14,17 +14,16 @@ Is that good enough to move the aircraft into the next state?
 import argparse
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Sequence, Callable
 import logging
 from pathlib import Path
 
 
 # Autopilot imports
-from dronekit import Vehicle, connect, APIException
+from dronekit import Vehicle, connect, APIException, VehicleMode
 
 # Aux imports
-from sitl_arucoDetector import SITLArucoDetector, PLState, DetectionStats
-from pl_logging import start_logging
+from sitl_arucoDetector import SITLArucoDetector, PLState, DetectionStats, SyntheticObservation, ArucoMarker
 
 
 
@@ -179,9 +178,28 @@ def precision_landing(vehicle: Vehicle) -> None:
     MAX_POSITION_ERROR = 5
     MAX_ORIENTATION_ERROR = 5
     MIN_ORIENTATION_ERROR = -5
+    
+    sObservation = SyntheticObservation(
+        detected=True,
+        marker_id=6,
+        x_error=0.0,
+        y_error=0.0,
+        yaw_error=-20.0,
+        sequence=2,
+        timestamp=monotonic(),
+    )
+
+    synthetic_marker_small = ArucoMarker(markerId=6, sizeCm=4.67)
+    synthetic_marker_big = ArucoMarker(markerId=27, sizeCm=40)
+
+    detector = SITLArucoDetector(
+        vehicle=vehicle,
+        current_marker=synthetic_marker_small,
+        inputs=sObservation,
+        publish_rate_hz=10.0,
+    )
 
     # Start the detection loop
-    detector = SITLArucoDetector(vehicle=vehicle)
     detector.start()
     pose_error = None
     LOG_THROTTLE = 60
@@ -191,82 +209,51 @@ def precision_landing(vehicle: Vehicle) -> None:
     try:
         # While not ∈ LAND flight mode 
         while not end_mission(vehicle, detector, landed_height=LANDED_HEIGHT):
-            # NOTE: DOES THE MAIN LOOP NEED TO BE SLOWED DOWN? 
-            # IF SO, THEN UNCOMMENT THIS!!!
-            # time.sleep(0.01) # 10 millisecs ⇔ (1/0.01) = 100Hz
 
             # Monitor the detector thread
             if not detector.is_running():
                 raise RuntimeError("Aruco detector thread stopped!")
 
-            # Log every minute.
-            now = time.monotonic()
-            if ((now - last_mode_print) >= LOG_THROTTLE):
-                logger.debug(msg="Running ∈ testPL mode...")
-                last_mode_print = now
-            
-            # time.sleep(0.5)
-
             # Begin searching for the ArUco marker
-            detector.set_PLState(PLState.SEARCHING)
+            if detector.get_PLState() == PLState.INACTIVE:
+                detector.set_PLState(new_state=PLState.SEARCHING)
             
-            # Get the current pose error
-            pose_error = detector.subscribe_pose_error_distances()
-            x, y, z, yaw = pose_error
+            # Extract the current pose error from the observation
+            observation = detector.read_observation()
+            print(f"Detected status: {observation.detected}")
+            print(f"Marker ID: {observation.marker_id}")
+            print(f"Pose error: x={observation.x_error}, y={observation.y_error}, yaw={observation.yaw_error}")
+            print(f"Detected at: t={observation.timestamp}")
+            print(f"Observation ID: {observation.sequence}")
+            x, y, yaw = observation.x_error, observation.y_error, observation.yaw_error
 
-            stats = detector.subscribe_detection_stats()
-            rate = (
-                f"{(stats.rolling_success_rate * 100):.4f}%"
-                if stats.rolling_success_rate is not None
-                else "N/A"
-            )
-            # _print_raw_detector_stats(stats)
-
-            # STATE 1: Searching and naive pose validation guard.
+            # STATE 1: Searching.
             if detector.get_PLState() == PLState.SEARCHING:
                 # Let the detector populate the error components
-                if x is None or y is None or z is None:
-                    # logger.debug("Havent aquired pose error (x,y,z) yet...")
-                    # time.sleep(1)
+                if x is None or y is None or yaw is None:
                     continue
+                
+                # Begin aligning orientation once a pose error is available
+                detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
 
-                # Confidence/reliability gate
-                if not authorize_position_alignment(stats):
-                    # Print some diagnostics when below the min rate percentage.
-                    # Log the rate every minute.
-                    now = time.monotonic()
-                    if ((now - last_search_print) >= LOG_THROTTLE):
-                        logger.debug(
-                            "Searching: %d/%d samples, rolling success = %s ", 
-                            stats.window_samples, 
-                            SEARCH_MIN_SAMPLES, 
-                            rate
-                        )
-                        last_search_print = now
-                    continue
+            # STATE 3: Orientation alignment 
+            if detector.get_PLState() == PLState.ORIENTATION_ALIGN:
+                result = align_orientation_detailed(
+                    vehicle=vehicle,
+                    yaw_deg=observation.yaw_error,
+                    stable_for_s=0.8,
+                )
 
-                # TODO: I MIGHT NEED TO THROTTLE THESE AS WELL.... MOST DEFINETLY NEED TO DO THIS ASAP BC IT IS FLOODING YOUR LOG! THIS ONE, AND THE TWO THAT FOLLOW HAVE BEEN FLOODING THE LOG!! THEY PRINTED MORE THAN 1000 TIMES ON ONLY ONE DETECTION!!!
-                # Otherwise, enable the position alignment after printing the confirmation
-                logger.debug(
-                    "Target acquisition confirmed: %f/%f successful detections.", 
-                    stats.window_found, 
-                    stats.window_samples
-                )
-                # TODO: THIS NEED TO BE FORMATED BC ITS PRINTING TOO MANY DECIMAL PLACES, RIGHT NOW IT PRINTS: 2026-11-19 18:13:33,961 DEBUG    [MainThread] __main__: Detector has attained a 95.3333% success rate, so preparing for position alignment now...
-                # Enable alignment once the pose components are populated and we have certainty.
-                # detector.set_PLState(PLState.POSITION_ALIGN)
-                logger.debug(
-                    "Detector has attained a %s success rate, so preparing for position alignment now...",
-                    rate
-                )
-                logger.debug(detector) # FOR DEBUGGING but when i print it, its not in the right units.
-                # time.sleep(20)
-                continue
+                if result.success:
+                    print("Vehicle heading alignment verified")
+                else:
+                    print(f"Alignment failed: {result.reason}")
+                
+                break
 
     finally:
         detector.close()
 
-    # NOTE: I GOT AN ERROR SAYING THAT A STOP SIGNAL CANNOT BE SENT/EXECUTED FROM ANOTHER THREAD!!!
     return
 # precision_landing()
 
@@ -316,19 +303,6 @@ def align_orientation(vehicle: Vehicle, z: float):
 
 
 
-# TODO: SETUP AN OBSERVER FOR THESE PARAMS!
-def config_PL_params(vehicle: Vehicle) -> None:
-    """
-    Precision landing parameters.
-    """
-    vehicle.parameters['PLND_ENABLED'] = 1      # Enable PL
-    vehicle.parameters['PLND_TYPE'] = 1         # 1 for companion computer
-    vehicle.parameters['PLND_EST_TYPE'] = 0     # 0 for raw sensor, 1 for kalman filter
-    vehicle.parameters['LAND_SPEED'] = 30       # Descend speed of 30cm/s
-    return None
-# config_PL_params()
-
-
 
 # TODO: ADD COMMENT FOR ALL THIS NEW STUFF!!
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -359,6 +333,31 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 
+def _wait_until(
+    predicate: Callable[[], bool], timeout_s: float = 30.0, dt: float = 0.25
+) -> bool:
+    """
+    Wait until a predicate is true or a timeout occurs.
+
+    Args:
+        predicate: A function that returns a boolean.
+        timeout_s: The maximum time to wait in seconds.
+        dt: The time step in seconds.
+
+    Returns:
+        True if the predicate is true, False otherwise.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(dt)
+    return bool(predicate())
+# wait_until()
+
+
+
+
 
 
 
@@ -371,10 +370,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     1. I manuallly hover and enable loiter or alt hold
     2. 
     """
-    # Define the log directory, then start the logging listener thread.
-    log_directory = Path(__file__).resolve().parent / "logs"
-    logging_listener = start_logging(log_directory)
-
     args = parse_args(argv=argv)
     vehicle = None
 
@@ -402,11 +397,44 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.exit(1)
         # This block executes only when init_drone() succeeds.
         else: # attempt to execute the PL mission
-            # Set the precision landing parameters.
-            config_PL_params(vehicle)
-            precision_landing(vehicle=vehicle)
-            time.sleep(1)
-            return 0
+            # Start the mission
+            try:
+                # Print the initial conditions
+                print('Connected!\n', vehicle.version, '\nmode:', vehicle.mode.name)
+                if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
+                    raise RuntimeError('SITL not armable; check EKF and initialization')
+
+                # Enable GUIDED flightmode
+                vehicle.mode = VehicleMode('GUIDED')
+                if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
+                    raise RuntimeError('GUIDED not confirmed')
+
+                # Arm the drone
+                vehicle.armed = True
+                if not _wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
+                    raise RuntimeError('Arming not confirmed')
+
+                # Start the takeoff process
+                print(f'Armed!\nCommanding takeoff to {args.altitude}m...')
+                takeoff_started = True
+                vehicle.simple_takeoff(alt=args.altitude)
+                target_height = (0.85 * args.altitude)
+                if not _wait_until(
+                    predicate=lambda: vehicle.location.global_relative_frame.alt >= target_height,
+                    timeout_s=45
+                ):
+                    raise RuntimeError('Takeoff altitude not reached')
+
+                print('Altitude reached!\nBeginning test now...')
+                precision_landing(vehicle=vehicle)
+
+            finally:
+                # Only after this program has started commanding flight; never force-disarm aloft.
+                if takeoff_started and vehicle.armed:
+                    print('Requesting LAND; monitor simulator until disarmed')
+                    vehicle.mode = VehicleMode('LAND')
+                    _wait_until(lambda: vehicle.mode.name == 'LAND', timeout_s=10)
+                    _wait_until(lambda: not vehicle.armed, timeout_s=90)
 
     # Mission-specific exception handling.
     except KeyboardInterrupt:

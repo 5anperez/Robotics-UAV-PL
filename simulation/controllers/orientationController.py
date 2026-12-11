@@ -264,32 +264,34 @@ def align_orientation_detailed(
     No camera-based verification occurs here.
     """
     # Argument validation start
-    if not (_finite_number(yaw_deg) and _finite_number(speed)):
+    if not (_finite_number(value=yaw_deg) and _finite_number(value=speed)):
         return OrientationResult(
-            OrientationStatus.INVALID_INPUT,
-            "Nonfinite yaw or speed"
+            status=OrientationStatus.INVALID_INPUT,
+            reason="Nonfinite yaw or speed"
         )
     if not all(
-        _finite_number(x) and x > 0 for x in
+        _finite_number(value=x) and x > 0 for x in
         (tolerance_deg, timeout_s, mode_timeout_s, poll_s, min_altitude_m)
     ):
         return OrientationResult(
-            OrientationStatus.INVALID_INPUT,
-            "Invalid positive parameter"
+            status=OrientationStatus.INVALID_INPUT,
+            reason="Invalid positive parameter"
         )
-    if not (_finite_number(stable_for_s) and stable_for_s >= 0 and
+    if not (_finite_number(value=stable_for_s) and stable_for_s >= 0 and
             isinstance(min_samples, int) and min_samples >= 1):
         return OrientationResult(
-            OrientationStatus.INVALID_INPUT,
-            "Invalid stability parameters"
+            status=OrientationStatus.INVALID_INPUT,
+            reason="Invalid stability parameters"
         )
     if not _airborne(vehicle, min_altitude_m):
         return OrientationResult(
-            OrientationStatus.NOT_AIRBORNE,
-            "Vehicle must be armed and above minimum relative altitude"
+            status=OrientationStatus.NOT_AIRBORNE,
+            reason="Vehicle must be armed and above minimum relative altitude"
         )
+    # Argument validation end
 
-    # Confirm heading is populated, and get it
+
+    # Confirm heading is populated, then get it
     initial = get_current_heading_deg(vehicle)
     if initial is None:
         return OrientationResult(

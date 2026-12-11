@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'controllers'))
 from orientationController import align_orientation_detailed
 
 
-def wait_until(
+def _wait_until(
     predicate: Callable[[], bool], timeout_s: float = 30.0, dt: float = 0.25
 ) -> bool:
     """
@@ -83,26 +83,26 @@ def main() -> Literal[0, 2]:
     # Validate the altitude
     if not 1 <= args.altitude <= 10:
         parser.error(message='--altitude must be 1..10 m in SITL')
-        
+
     # Attempt the connection
     vehicle = connect(args.connect, wait_ready=True, heartbeat_timeout=30)
     takeoff_started = False
-    
+
     # Start the mission
     try:
         # Print the initial conditions
         print('Connected!\n', vehicle.version, '\nmode:', vehicle.mode.name)
-        if not wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
+        if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
             raise RuntimeError('SITL not armable; check EKF and initialization')
 
         # Enable GUIDED flightmode
         vehicle.mode = VehicleMode('GUIDED')
-        if not wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
+        if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
             raise RuntimeError('GUIDED not confirmed')
 
         # Arm the drone
         vehicle.armed = True
-        if not wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
+        if not _wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
             raise RuntimeError('Arming not confirmed')
 
         # Start the takeoff process
@@ -110,7 +110,7 @@ def main() -> Literal[0, 2]:
         takeoff_started = True
         vehicle.simple_takeoff(alt=args.altitude)
         target_height = (0.85 * args.altitude)
-        if not wait_until(
+        if not _wait_until(
             predicate=lambda: vehicle.location.global_relative_frame.alt >= target_height,
             timeout_s=45
         ):
@@ -127,8 +127,8 @@ def main() -> Literal[0, 2]:
         if takeoff_started and vehicle.armed:
             print('Requesting LAND; monitor simulator until disarmed')
             vehicle.mode = VehicleMode('LAND')
-            wait_until(lambda: vehicle.mode.name == 'LAND', timeout_s=10)
-            wait_until(lambda: not vehicle.armed, timeout_s=90)
+            _wait_until(lambda: vehicle.mode.name == 'LAND', timeout_s=10)
+            _wait_until(lambda: not vehicle.armed, timeout_s=90)
         vehicle.close()
 
 
