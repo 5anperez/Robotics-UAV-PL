@@ -1,37 +1,29 @@
 """
-A SITL-Threaded ArUco marker detector for the precision-landing mock perception pipeline.
+AirByte's deterministic, threaded synthetic ArUco perception source.
 
-The goal is for the sitl-detector to mock the real detector by publishing a stream of synthetic observations for the sitl-threaded PL state machine to subscribe to.  
+Stage 1: this module needs only the Python standard library, not a camera,
+OpenCV, DroneKit, ArduPilot, Gazebo, or ROS 2. It publishes immutable,
+thread-safe observation snapshots at a configurable frequency.
 
-Typical use::
+The supplied SyntheticObservation is a *scenario template*. The worker emits a
+new ArucoObservation every cycle, with a new monotonic timestamp, incrementing
+sequence number, and detection-statistics snapshot from the same cycle.
 
-    detector = SITLArucoDetector.start(vehicle)
-    x_error, y_error, yaw_error = detector.read()
-    detector.stop()
-
-`x_error` and `y_error` are angular offsets from the image center in
-radians. 
-`yaw_error` is rotation about the Z axis in degrees, matching the
-calculation previously used by `testPL.py`. 
-
-`SITLArucoDetector` answers:
-What have I observed?
-
-`SITLtestThreadPL` answers:
-Is that good enough to move the aircraft into the next state?
+This is a latest-value publisher, not a FIFO: a slow consumer may skip
+sequences. The sequence field makes such skips observable.
 """
 
 
 
 
 # Python imports
-import time
+from __future__ import annotations
+from time import monotonic, time
 import math
 import logging
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, Condition
 from enum import Enum
 from dataclasses import dataclass
-from typing_extensions import Self
 from collections import deque
 
 # Autopilot imports
@@ -48,13 +40,7 @@ from pymavlink import mavutil
 # -----------------------------------------------------------------------------
 # Constants: Logging
 # -----------------------------------------------------------------------------
-
-# I do not call start_logging() in here. 
-# The reusable module obtains a named logger, and the main application, e.g., testThreadPL, configures the logging system.
 logger = logging.getLogger(__name__)
-# ui_logger = logging.getLogger("pl.ui")
-# UI_TXT_SEPERATOR_WIDTH = 30
-# ui_txt_seperator = '-' * UI_TXT_SEPERATOR_WIDTH
 PRINT_WIDTH = 30
 LOG_THROTTLE = 30.0
 
@@ -63,10 +49,7 @@ LOG_THROTTLE = 30.0
 # -----------------------------------------------------------------------------
 # Constants: Success rate
 # -----------------------------------------------------------------------------
-
-# Enabled upon first successful detection
-FIRST_AM_SWITCH = False
-
+DEFAULT_WINDOW_SIZE = 150
 # Used to set initial time of function to determine FPS
 START_TIME = 0
 END_TIME = 0
@@ -76,7 +59,6 @@ END_TIME = 0
 # -----------------------------------------------------------------------------
 # Constants: Computer Vision (camera, opencv, and markers)
 # -----------------------------------------------------------------------------
-
 # Container of candidate markers
 IDs = ''
 
@@ -160,15 +142,11 @@ class DetectionStats:
     total_runs: int
     scored_runs: int
     ignored_runs: int
-
     found_count: int
     not_found_count: int
-
     lifetime_success_rate: float | None
-
     window_samples: int
     window_found: int
-
     # The shared vision-health signal and prereq.
     rolling_success_rate: float | None
 # DetectionStats
@@ -177,27 +155,57 @@ class DetectionStats:
 
 @dataclass(frozen=True)
 class ArucoObservation:
-    """One immutable result published by :class:`ArucoDetector`."""
-    detected: bool
+    """One published snapshot, including statistics from that same cycle."""
+    marker: ArucoMarker
     marker_id: int
-    x_error: float | None
-    y_error: float | None
+    detected: bool
+    x_error_cm: float | None
+    y_error_cm: float | None
     yaw_error: float | None
     timestamp: float        # to establish age
     sequence: int           # to distinguish observations
+    stats: DetectionStats
+
+    @property
+    def x_error(self) -> float | None:
+        return self.x_error_cm
+
+    @property
+    def y_error(self) -> float | None:
+        return self.y_error_cm
+
+    @property
+    def age_s(self) -> float:
+        return max(0.0, monotonic() - self.timestamp)
 # ArucoObservation
+
+
 
 @dataclass(frozen=True)
 class SyntheticObservation:
-    """One immutable result published by :class:`ArucoDetector`."""
+    """
+    A fixed test scenario; X/Y are centimeters, yaw is degrees.
+
+    ``sequence`` seeds the first *published* sequence number. ``timestamp`` is
+    a construction timestamp; each published sample gets its own timestamp.
+    """
     detected: bool
     marker_id: int
-    # synthetic target position, in cm
-    x_error: float | None
-    y_error: float | None
+    x_error_cm: float | None
+    y_error_cm: float | None
     yaw_error: float | None
     timestamp: float        # to establish age
     sequence: int           # to distinguish observations
+    
+    @property
+    def x_error(self) -> float | None:
+        """Compatibility alias requested by the main-thread example (cm)."""
+        return self.x_error_cm
+
+    @property
+    def y_error(self) -> float | None:
+        """Compatibility alias requested by the main-thread example (cm)."""
+        return self.y_error_cm
 # SyntheticObservation
 
 
@@ -224,7 +232,11 @@ PoseError = tuple[
 # -----------------------------------------------------------------------------
 class SITLArucoDetector:
     """
-    ### Continuously detect the active landing marker in a background thread. FIX THE REST!
+    Background publisher of deterministic ArUco-like observations.
+
+    ``read_observation()`` waits for the first sample by default, avoiding the
+    race where the main thread reads immediately after ``start()``. Later calls
+    return the latest snapshot unless ``after_sequence`` is provided.
 
     ---
 
@@ -237,9 +249,10 @@ class SITLArucoDetector:
     def __init__(
         self,
         vehicle: Vehicle,
-        current_marker: ArucoMarker(),
-        inputs: SyntheticObservation(),
+        current_marker: ArucoMarker,
+        inputs: SyntheticObservation,
         publish_rate_hz: float,
+        window_size: int = DEFAULT_WINDOW_SIZE,
         name: str = "SITLArucoDetector",
     ) -> None:
         """
@@ -256,11 +269,10 @@ class SITLArucoDetector:
         # Logistical members
         self.vehicle = vehicle
         self.name = name
-        self.pub_rate_hz = publish_rate_hz
-        self.synthetic_inputs = SyntheticObservation(inputs.x_error, ...)
-
-        # NOTE: ONCE YOU REFACTOR THE PLSTATE ENUM, INIT THIS
-        # self._landing_target_enabled: bool
+        self.publish_rate_hz = float(publish_rate_hz)
+        self._period_s = 1.0 / self.publish_rate_hz
+        self.synthetic_inputs = inputs
+        self._next_sequence = inputs.sequence
         self._state: PLState = PLState.INACTIVE
 
         # Success rate policy members
@@ -270,45 +282,115 @@ class SITLArucoDetector:
         self._total_runs = 0
         # NOTE: In init, we have maxlen=20 for our detect_window, but we also declare confidence/reliability gate constants within testThreadPL's authorize_position_alignment method, so if you wanna change the window size, you have to update both,
         # Timestamped fixed-size rolling window: (Timestamp, is_detected)
-        self._detect_window: deque[tuple[float, bool]] = deque[tuple[float, bool]](maxlen=150)
+        self._detect_window: deque[tuple[float, bool]] = deque[tuple[float, bool]](maxlen=window_size)
 
         # Detection component members
-        self._current_marker: ArucoMarker = current_marker
-        # NOTE: TO GET IMMUTABLE BEHAVIOR BY DEFAULT, USE A TUPLE INSTEAD OF A LIST
-        self._pose_error_angles: PoseError = (None, None, None, None)
-        self._pose_error_distances: PoseError = (None, None, None, None)
+        self._marker = current_marker
+        self._observation: ArucoObservation | None = None
         self._success_rate: float = 0.0
 
         # Worker thread members
+        self._condition = Condition()   # condition lock guards entire snapshot + statistics
         self._lock = Lock()             # observation/state lock
         self._stop_lock = Lock()        # clean-up/close lock
         self._stop_event = Event()
         self._thread: Thread | None = None
-        self._closed: bool = False
+        self._started = False
+        self._closed = False
+        self._worker_error: BaseException | None = None
+        self._start_time: float | None = None
+        self._first_sample_time: float | None = None
+        self._last_sample_time: float | None = None
         return
     # __init__()
 
 
+
     def __str__(self) -> str:
-        x, y, z, yaw = self.subscribe_pose_error_distances()
+        with self._condition:
+            latest = self._observation
+        if latest is None:
+            return f"{self.name}: no observations yet"
         return (
-            f"{self.__class__.__name__} reports:\n"
-            f"Position error: x={x} cm, y={y} cm, z={z} cm\n"
-            f"Orientation error: yaw={yaw}°"
+            f"{self.name}: marker={latest.marker_id}, detected={latest.detected}, "
+            f"x={latest.x_error_cm}cm, y={latest.y_error_cm}cm, "
+            f"yaw={latest.yaw_error}°, seq={latest.sequence}"
         )
     # __str__()
 
 
 
-    def start(self) -> Self:
-        self._thread = Thread(target=self._marker_detector, name=self.name, daemon=True)
-        self._thread.start()
+    def start(self) -> SITLArucoDetector:
+        """Start exactly one worker. Start and close are owned by the caller."""
+        with self._condition:
+            if self._started or self._closed:
+                raise RuntimeError("Detector can only be started once")
+            self._started = True
+            self._start_time = monotonic()
+            self._thread = Thread(target=self._marker_detector, name=self.name, daemon=True)
+            self._thread.start()
         return self
     # start()
 
 
 
+    def _snapshot_stats_locked(self) -> DetectionStats:
+        scored_runs = self._found_count + self._not_found_count
+        size = len(self._detect_window)
+        found_in_window = sum(found for _, found in self._detect_window)
+        return DetectionStats(
+            total_runs=self._total_runs,
+            scored_runs=scored_runs,
+            ignored_runs=self._total_runs - scored_runs,
+            found_count=self._found_count,
+            not_found_count=self._not_found_count,
+            lifetime_success_rate=self._found_count / scored_runs if scored_runs else None,
+            window_samples=size,
+            window_found=found_in_window,
+            rolling_success_rate=found_in_window / size if size else None,
+        )
+    # _snapshot_stats_locked()
+
+
+
+    def _publish_observation(self) -> None:
+        """Atomically classify and publish exactly one synthetic sample."""
+        now = monotonic()
+        with self._condition:
+            scenario = self.synthetic_inputs
+            marker = self._marker
+            self._total_runs += 1
+            if self._first_sample_time is None:
+                self._first_sample_time = now
+            self._last_sample_time = now
+            if not self._first_detection and scenario.detected:
+                self._first_detection = True
+            if self._first_detection:
+                if scenario.detected:
+                    self._found_count += 1
+                else:
+                    self._not_found_count += 1
+                self._detect_window.append((now, scenario.detected))
+
+            self._observation = ArucoObservation(
+                detected=scenario.detected,
+                marker_id=marker.markerId,
+                marker=marker,
+                x_error_cm=scenario.x_error_cm if scenario.detected else None,
+                y_error_cm=scenario.y_error_cm if scenario.detected else None,
+                yaw_error=scenario.yaw_error if scenario.detected else None,
+                sequence=self._next_sequence,
+                timestamp=now,
+                stats=self._snapshot_stats_locked(),
+            )
+            self._next_sequence += 1
+            self._condition.notify_all()
+    # _publish_observation()
+
+
+
     def set_PLState(self, new_state: PLState) -> None:
+        '''Setter for changing states upon transitions.'''
         current_state = self.get_PLState()
         if current_state != new_state:
             logger.debug(
@@ -345,7 +427,7 @@ class SITLArucoDetector:
             2. `MISSION_END`: freeze all statistics after mission completion.
         """
         # Get the timestamp
-        now = time.monotonic()
+        now = monotonic()
 
         with self._lock:
             # Freeze every stat AFTER touchdown w/o the state
@@ -378,178 +460,107 @@ class SITLArucoDetector:
 
 
 
+    def _print_stats(self) -> None:
+        """Report the synthetic stream's real rate and detection statistics."""
+        with self._condition:
+            stats = self._snapshot_stats_locked()
+            elapsed = monotonic() - self._start_time if self._start_time is not None else 0.0
+            sample_span_s = (self._last_sample_time - self._first_sample_time) if (self._last_sample_time is not None and self._first_sample_time is not None) else 0.0
 
-    def _print_stats(
-        self, img: np.ndarray, corners: list, vecs: list, yaw_deg: float
-    ) -> None:
-        """
-        Print the synthetic stats of the mock detected marker.
-
-        Args:
-            coords (list): The coordinates of the detected marker.
-            img (np.ndarray): The image data.
-            corners (list): The corners of the detected marker.
-            vecs (list): The rotation and translation vectors.
-        """
-        
-        # Extract the rotation and translation vectors.
-        (rvec, tvec) = (vecs[0], vecs[1])
-
-        # NOTE that the difference between the x & y thetas and the x, y, and z components here, is that these are the distances to the center while the thetas are in angle format
-        
-        # Controller/data values remain numeric.
-        x = float(tvec[0])
-        y = float(tvec[1])
-        z = float(tvec[2])
-        yaw_deg = float(yaw_deg)
-
-        # Presentation strings are separate variables.
-        marker_position1 = "MARKER POSITION:"
-        marker_position2 = f"X = {x:.2f}, Y = {y:.2f}, Z = {z:.2f}"
-        marker_orientation1 = "MARKER ORIENTATION:"
-        marker_orientation2a = f"YAW = {yaw_deg:.2f}°"
-        marker_orientation2b = f"YAW = {yaw_deg:.2f} DEGREES"
-        stats_text = (
-            f"Found: {self._found_count}, "
-            f"Not Found: {self._not_found_count}"
+        measured_hz = (stats.total_runs - 1) / sample_span_s if stats.total_runs > 1 and sample_span_s > 0 else 0.0
+        print(
+            f"Synthetic detector: {stats.total_runs} samples in {elapsed:.2f}s "
+            f"(inter-sample ~{measured_hz:.2f} Hz); found={stats.found_count}, "
+            f"missed={stats.not_found_count}, ignored={stats.ignored_runs}, "
+            f"rolling={stats.rolling_success_rate!r}"
         )
-        
-        # Print the derived marker coords to the terminal: 
-        # part of my baseline print stream
-        print(marker_position1)
-        print(marker_position2)
-        print(marker_orientation1)
-        print(marker_orientation2a)
-        print(stats_text)
-
-        # NOTE THAT OUR IMMEDIATE GOAL IS TO GET THIS WORKING IN GAZEBO!!
-        self._publish_pose_error_distances((x, y, z, yaw_deg))
         return None
     # print_stats()
 
 
 
     def _marker_detector(self) -> None:
-        """Publish deterministic synthetic marker observations."""
-
-        publish_rate_hz = 10.0
-        period_s = 1.0 / publish_rate_hz
-        
-        # Stop when the main thread sends the signal
-        while not self._stop_event.is_set():
-            # Extract the synthetic target position
-            x_error = self.synthetic_inputs.x_error
-            
-            # Synthetic marker-relative yaw, in degrees.
-            yaw_error = self.synthetic_inputs.yaw_error
-            
-            
-            self._publish_observation()
-            self._record_detection(True) # append to rolling window
-            self._stop_event.wait(period_s)
-
+        """Publish fixed inputs at the requested frequency, no image processing."""
+        next_publish = monotonic()
+        try:
+            while not self._stop_event.is_set():
+                self._publish_observation()
+                next_publish += self._period_s
+                delay = next_publish - monotonic()
+                if delay < 0:
+                    next_publish = monotonic()  # prevent runaway catch-up after delay
+                    delay = self._period_s
+                self._stop_event.wait(delay)
+        except BaseException as exc:
+            logger.exception(msg="Synthetic detector worker failed")
+            with self._condition:
+                self._worker_error = exc
+                self._condition.notify_all()
         return None
     # marker_detector()
 
 
 
-    def _publish_pose_error_angles(self, error_in_pose: PoseError) -> None:
-        with self._lock:
-            # Pass-by-value (shallow copy) to simulate a private member.
-            self._pose_error_angles = error_in_pose
-        return None
-    # _publish_pose_error_angles()
+    def read_observation(
+        self,
+        *,
+        timeout_s: float = 2.0,
+        after_sequence: int | None = None,
+    ) -> ArucoObservation:
+        """Read latest immutable sample; optionally wait for a *newer* sequence.
 
-
-
-    def _publish_pose_error_distances(self, error_in_pose: PoseError) -> None:
-        with self._lock:
-            # Pass-by-value (shallow copy) to simulate a private member.
-            self._pose_error_distances = error_in_pose
-        return None
-    # _publish_pose_error_distances()
-
-
-
-    def subscribe_pose_error_angles(self) -> PoseError:
-        """Returns x and y theta angles and the yaw error."""
-        with self._lock:
-            # Pass-by-value (shallow copy) to simulate a private member.
-            return self._pose_error_angles
-
-
-
-    def subscribe_pose_error_distances(self) -> PoseError:
-        """Returns x, y, z, and the yaw error."""
-        with self._lock:
-            # Pass-by-value (shallow copy) to simulate a private member.
-            return self._pose_error_distances
-    # subscribe_pose_error_distances()
+        Raises TimeoutError if no eligible sample arrives; raises RuntimeError if
+        the worker fails or stops before the requested sample is available.
+        """
+        if not math.isfinite(timeout_s) or timeout_s < 0:
+            raise ValueError("timeout_s must be finite and nonnegative")
+        deadline = monotonic() + timeout_s
+        with self._condition:
+            if not self._started:
+                raise RuntimeError("Start the detector before reading observations")
+            while True:
+                if self._worker_error is not None:
+                    raise RuntimeError("Detector worker failed") from self._worker_error
+                current = self._observation
+                if current is not None and (after_sequence is None or current.sequence > after_sequence):
+                    return current
+                if self._stop_event.is_set() or (self._thread is not None and not self._thread.is_alive()):
+                    raise RuntimeError("Detector stopped before a matching observation arrived")
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("No matching synthetic observation before timeout")
+                self._condition.wait(timeout=remaining)
+    # read_observation()
 
 
 
     def subscribe_detection_stats(self) -> DetectionStats:
-        """
-        The method produces two reliablity statistics to authorize physical flight-control operations:
-
-        lifetime_success_rate
-                ↓
-        diagnostics / experiment results
-
-        rolling_success_rate
-                ↓
-        flight-state authorization
-
-        To simulate a "pass-by-value" copy, i.e., a snapshot, we create window as a tuple, e.g.:
-        
-        _live deque_ =
-        [(t1, True), (t2, False), (t3, True)]
-                            │
-                            │ tuple(...)
-                            ▼
-        _snapshot_ =
-        ((t1, True), (t2, False), (t3, True))
-        """
-        with self._lock:
-            total_runs = self._total_runs
-            found_count = self._found_count
-            not_found_count = self._not_found_count
-            # Create a copy of our window 
-            window = tuple[tuple[float, bool], ...](self._detect_window)
-
-        scored_runs = found_count + not_found_count
-        ignored_runs = total_runs - scored_runs
-
-        lifetime_rate = (
-            found_count / scored_runs
-            if scored_runs > 0
-            else None
-        )
-
-        window_samples = len(window) # get the size aka occupancy
-        window_found = sum(          # count the successful detections
-            # Generator expression uses tuple unpacking
-            detected for _, detected in window
-        )
-
-        rolling_rate = (
-            window_found / window_samples
-            if window_samples > 0
-            else None
-        )
-
-        return DetectionStats(
-            total_runs=total_runs,
-            scored_runs=scored_runs,
-            ignored_runs=ignored_runs,
-            found_count=found_count,
-            not_found_count=not_found_count,
-            lifetime_success_rate=lifetime_rate,
-            window_samples=window_samples,
-            window_found=window_found,
-            rolling_success_rate=rolling_rate,
-        )
+        """Compatibility method; prefer ``read_observation().stats``."""
+        with self._condition:
+            return self._snapshot_stats_locked()
     # subscribe_detection_stats()
+
+
+
+    def _update_inputs(self, *, current_marker: ArucoMarker, inputs: SyntheticObservation) -> None:
+        """
+        Change scenarios atomically for later missed-target/marker-switch tests.
+
+        A marker switch resets the *rolling* window and acquisition flag, but
+        lifetime counters still describe the entire detector session.
+        """
+        # _validate_scenario(current_marker, inputs)
+        with self._condition:
+            if self._closed:
+                raise RuntimeError("Cannot update a closed detector")
+            if self._marker.markerId != current_marker.markerId:
+                self._detect_window.clear()
+                self._first_detection = False
+            self._marker = current_marker
+            self.synthetic_inputs = inputs
+            self._next_sequence = max(self._next_sequence, inputs.sequence)
+        return None
+    # _update_inputs()
 
 
 
@@ -577,7 +588,7 @@ class SITLArucoDetector:
         freq = ((self._total_runs / elapsed_time) * 60) if elapsed_time > 0 else math.inf
         freq = '{:.2f}'.format(freq) if freq != math.inf else 'N/A (∞)'
         print("\n\n********************************************")
-        print(f"*** *** *** TIME STATISTICS *** *** ***")
+        print("*** *** *** TIME STATISTICS *** *** ***")
         # NOTE: WHAT DOES THIS FREQ. ACTUALLY TELL ME???
         print(f" - Frequency (runs/min): {freq}")
         print(f" - Elapsed Time (min:secs): {elapsed_min:02d}:{elapsed_sec:02d}")
@@ -590,7 +601,7 @@ class SITLArucoDetector:
 
 
         print("\n\n********************************************")
-        print(f"*** *** *** DETECTION STATISTICS *** *** ***")
+        print("*** *** *** DETECTION STATISTICS *** *** ***")
         if ignored_runs < 0:
             print("\nTHERE IS AN ERROR IN THE COUNT!!!")
             print(f"FOUND: {self._found_count}")
@@ -630,42 +641,33 @@ class SITLArucoDetector:
 
 
     def stop(self) -> None:
-        """Non-blocking request for the detector loop to exit."""
+        """Request exit without blocking, and wake any waiting subscribers."""
         self._stop_event.set()
+        with self._condition:
+            self._condition.notify_all()
     # stop()
 
 
 
     def close(self) -> None:
-        """
-        Request exit, wait for it, and release resources.
-        
-        At touchdown:
-            detector.set_PLState(PLState.MISSION_END)
-            detector.stop()
-        """
-        with self._stop_lock:
-            if self._closed:
-                return
+        """Stop, join, and report statistics. Idempotent; no camera to close."""
+        if self._closed:
+            return
 
-            self.stop()
+        self.stop()
 
-            if self._thread is not None:
-                self._thread.join(timeout=2.0)
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
 
-                # Ensure the detector actually stopped before releasing the camera
-                if self._thread.is_alive():
-                    raise RuntimeError(
-                        "Detector thread did not stop before camera shutdown"
-                    )
+            # Ensure the detector actually stopped before releasing the camera
+            if self._thread.is_alive():
+                raise RuntimeError(
+                    "Detector thread did not stop before camera shutdown"
+                )
 
-            self.cam.stop_videoStream()
-
-            if DISPLAY_CAM_FEED:
-                cv2.destroyAllWindows()
-
-            self._print_success_rate()
-            self._closed = True
+        self._closed = True
+        if self._started:
+            self._print_stats()
     # close()
 
 
