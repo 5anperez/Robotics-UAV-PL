@@ -21,14 +21,13 @@ from __future__ import annotations
 from time import monotonic, time
 import math
 import logging
-from threading import Event, Lock, Thread, Condition
+from threading import Event, Thread, Condition
 from enum import Enum
 from dataclasses import dataclass
 from collections import deque
 
 # Autopilot imports
 from dronekit import Vehicle
-from pymavlink import mavutil
 
 
 
@@ -168,14 +167,17 @@ class ArucoObservation:
 
     @property
     def x_error(self) -> float | None:
+        """Compatibility alias requested by the main-thread example (cm)."""
         return self.x_error_cm
 
     @property
     def y_error(self) -> float | None:
+        """Compatibility alias requested by the main-thread example (cm)."""
         return self.y_error_cm
 
     @property
     def age_s(self) -> float:
+        """Returns the current observation's timestamp in seconds."""
         return max(0.0, monotonic() - self.timestamp)
 # ArucoObservation
 
@@ -196,7 +198,7 @@ class SyntheticObservation:
     yaw_error: float | None
     timestamp: float        # to establish age
     sequence: int           # to distinguish observations
-    
+
     @property
     def x_error(self) -> float | None:
         """Compatibility alias requested by the main-thread example (cm)."""
@@ -291,8 +293,8 @@ class SITLArucoDetector:
 
         # Worker thread members
         self._condition = Condition()   # condition lock guards entire snapshot + statistics
-        self._lock = Lock()             # observation/state lock
-        self._stop_lock = Lock()        # clean-up/close lock
+        # self._lock = Lock()             # observation/state lock
+        # self._stop_lock = Lock()        # clean-up/close lock
         self._stop_event = Event()
         self._thread: Thread | None = None
         self._started = False
@@ -393,19 +395,22 @@ class SITLArucoDetector:
         '''Setter for changing states upon transitions.'''
         current_state = self.get_PLState()
         if current_state != new_state:
-            logger.debug(
-                "State transition: %s → %s",
-                current_state.name,
-                new_state.name
+            # logger.debug(
+            #     "State transition: %s → %s",
+            #     current_state.name,
+            #     new_state.name
+            # )
+            print(
+                f"State transition: {current_state.name} → {new_state.name}"
             )
-            with self._lock:
+            with self._condition:
                 self._state = new_state
     # set_PLState()
 
 
 
     def get_PLState(self) -> PLState:
-        with self._lock:
+        with self._condition:
             return self._state
     # get_PLState()
 
@@ -429,7 +434,7 @@ class SITLArucoDetector:
         # Get the timestamp
         now = monotonic()
 
-        with self._lock:
+        with self._condition:
             # Freeze every stat AFTER touchdown w/o the state
             # getter bc we have our own lock here.
             if self._state == PLState.MISSION_END:
@@ -470,7 +475,7 @@ class SITLArucoDetector:
         measured_hz = (stats.total_runs - 1) / sample_span_s if stats.total_runs > 1 and sample_span_s > 0 else 0.0
         print(
             f"Synthetic detector: {stats.total_runs} samples in {elapsed:.2f}s "
-            f"(inter-sample ~{measured_hz:.2f} Hz); found={stats.found_count}, "
+            f"(inter-sample ~{measured_hz:.2f} Hz);\nfound={stats.found_count}, "
             f"missed={stats.not_found_count}, ignored={stats.ignored_runs}, "
             f"rolling={stats.rolling_success_rate!r}"
         )

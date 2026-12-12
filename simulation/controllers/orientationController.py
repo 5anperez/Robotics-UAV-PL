@@ -395,7 +395,7 @@ def align_orientation_detailed(
 
 
 
-def align_orientation(
+def _align_orientation(
     vehicle: Vehicle,
     yaw_deg: float,
     speed: float = DEFAULT_YAW_SPEED,

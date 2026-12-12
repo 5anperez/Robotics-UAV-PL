@@ -32,7 +32,7 @@ from sitl_arucoDetector import (
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0] / 'controllers'))
-from orientationController import align_orientation_detailed
+from orientationController import _align_orientation
 
 
 
@@ -190,8 +190,7 @@ def precision_landing(vehicle: Vehicle | None) -> None:
         finally joins thread and releases camera
     """
     # To auto-disarm
-    LANDED_HEIGHT = 0.25 # ∈ meters
-    # LANDED_HEIGHT = 0.35 # ∈ meters
+    LANDED_HEIGHT = 0.5 # ∈ meters
 
     # Thresholds for the pose error
     MIN_POSITION_ERROR = -5
@@ -199,9 +198,13 @@ def precision_landing(vehicle: Vehicle | None) -> None:
     MAX_ORIENTATION_ERROR = 5
     MIN_ORIENTATION_ERROR = -5
 
+    synthetic_marker_small = ArucoMarker(markerId=6, sizeCm=4.67)
+    # synthetic_marker_big = ArucoMarker(markerId=27, sizeCm=40)
+
+    # Create the synthetic input scenario
     sObservation = SyntheticObservation(
         detected=True,
-        marker_id=6,
+        marker_id=synthetic_marker_small.markerId,
         x_error_cm=0.0,
         y_error_cm=0.0,
         yaw_error=-20.0,
@@ -209,9 +212,7 @@ def precision_landing(vehicle: Vehicle | None) -> None:
         timestamp=monotonic(),
     )
 
-    synthetic_marker_small = ArucoMarker(markerId=6, sizeCm=4.67)
-    # synthetic_marker_big = ArucoMarker(markerId=27, sizeCm=40)
-
+    # Inject the synthetic scenario into the detector thread
     detector = SITLArucoDetector(
         vehicle=vehicle,
         current_marker=synthetic_marker_small,
@@ -223,12 +224,13 @@ def precision_landing(vehicle: Vehicle | None) -> None:
     detector.start()
     last_seq: int | None = None
     samples = 4
+    idx = 0
 
     try:
-        # While not ∈ LAND flight mode 
-        # while not end_mission(vehicle, detector, landed_height=LANDED_HEIGHT):
-        for idx in range(samples):
-            print(f"\n--- Observation {idx + 1}/{samples} ---")
+        # While not ∈ LAND flight mode
+        while not end_mission(vehicle, detector, landed_height=LANDED_HEIGHT):
+            idx += 1
+            print(f"\n--- Observation {idx}/{samples} ---")
 
             # Monitor the detector thread
             if not detector.is_running():
@@ -237,45 +239,54 @@ def precision_landing(vehicle: Vehicle | None) -> None:
             # Begin searching for the ArUco marker
             if detector.get_PLState() == PLState.INACTIVE:
                 detector.set_PLState(new_state=PLState.SEARCHING)
-            
+
             # Extract the current pose error from the observation
             observation = detector.read_observation(after_sequence=last_seq, timeout_s=3.0)
             print_observation(observation)
             last_seq = observation.sequence
-        print(
-            "\nPASS: threaded synthetic observations were published and read successfully."
-        )
-        return 0
-            # x, y, yaw = observation.x_error, observation.y_error, observation.yaw_error
+            x, y, yaw = observation.x_error, observation.y_error, observation.yaw_error
 
             # STATE 1: Searching.
-            # if detector.get_PLState() == PLState.SEARCHING:
+            if detector.get_PLState() == PLState.SEARCHING:
                 # Let the detector populate the error components
-                # if x is None or y is None or yaw is None:
-                #     continue
+                if x is None or y is None or yaw is None:
+                    continue
 
                 # Begin aligning orientation once a pose error is available
-                # detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
+                detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
+                continue
 
-            # STATE 3: Orientation alignment 
-            # if detector.get_PLState() == PLState.ORIENTATION_ALIGN:
-            #     result = align_orientation_detailed(
-            #         vehicle=vehicle,
-            #         yaw_deg=observation.yaw_error,
-            #         stable_for_s=0.8,
-            #     )
+            # STATE 3: Orientation alignment
+            if detector.get_PLState() == PLState.ORIENTATION_ALIGN:
+                successful = _align_orientation(
+                    vehicle=vehicle,
+                    yaw_deg=yaw
+                )
 
-            #     if result.success:
-            #         print("Vehicle heading alignment verified")
-            #     else:
-            #         print(f"Alignment failed: {result.reason}")
-                
-            #     break
+                if successful:
+                    print("Vehicle heading alignment verified!")
+                    detector.set_PLState(PLState.PRECISION_DESCENT)
+                else:
+                    print("Alignment failed. Check log...")
+                    detector.set_PLState(PLState.MISSION_END)
+                continue
+
+            # State 4: PL (no precision yet, just land)
+            if detector.get_PLState() == PLState.PRECISION_DESCENT:
+                print('Requesting LAND; monitor simulator until disarmed')
+                vehicle.mode = VehicleMode('LAND')
+                _wait_until(predicate=lambda: vehicle.mode.name == 'LAND', timeout_s=10)
+                detector.set_PLState(PLState.MISSION_END)
+                continue
+
+            if detector.get_PLState() == PLState.MISSION_END:
+                _wait_until(lambda: not vehicle.armed, timeout_s=90)
+                continue
 
     finally:
         detector.close()
 
-    return
+    return None
 # precision_landing()
 
 
@@ -303,23 +314,23 @@ def align_position(vehicle: Vehicle, x: float, y: float) -> None:
     """
     # Enable LOITER flight mode
     # Enable precision loiter to align laterally
-    print(f"\nAligning position now...\n")
+    print("\nAligning position now...\n")
 
     # analyze the success rate
     print("Reached target position!")
-    
-    # Disable precision loiter 
+
+    # Disable precision loiter
 # align_position()
 
 
 
-def align_orientation(vehicle: Vehicle, z: float):
+def align_orientation(vehicle: Vehicle, z: float) -> None:
     # Enable GUIDED flight mode
     # Send MAVLink yaw command to align heading
-    print(f"\nAligning orientation now...\n")    
+    print("\nAligning orientation now...\n")
 
     # analyze the success rate
-    print("Reached target orientation!")   
+    print("Reached target orientation!")
 # align_orientation()
 
 
@@ -392,94 +403,84 @@ def main(argv: Sequence[str] | None = None) -> int:
     2. 
     """
     args = parse_args(argv=argv)
+    target_altitude = 4
     vehicle = None
-    return precision_landing(vehicle)
 
-    # try:        # the PL mission, o/w, catch the mission error
-    #     try:    # to connect, o/w, catch the connect error
-    #         print("\nBeginning precision-landing test...\n")
-    #         print("\nPlease make sure the drone is ∈ a static & stable hover....!\n")
+    try:        # the PL mission, o/w, catch the mission error
+        try:    # to connect, o/w, catch the connect error
+            print("\nBeginning precision-landing test...\n")
+            print("\nPlease make sure the drone is ∈ a static & stable hover....!\n")
 
-    #         # Connect to the drone
-    #         vehicle = init_drone()
+            # Connect to the drone
+            vehicle = init_drone()
 
-    #     # Connection-specific exception handling.
-    #     # Bad TCP or TTY connections
-    #     except OSError as exc:
-    #         raise RuntimeError(f"Could not connect to the Flight-Controller: {exc}") from exc
-    #     # API Errors
-    #     except APIException:
-    #         # print("DroneKit connection timed out!")
-    #         logger.exception("DroneKit connection timed out!")
-    #         sys.exit(1)
-    #     # Other errors
-    #     except Exception as ex:
-    #         # print(f"Error connecting: {ex}")
-    #         logger.exception("Unexpected error while connecting: %s", ex)
-    #         sys.exit(1)
-    #     # This block executes only when init_drone() succeeds.
-    #     else: # attempt to execute the PL mission
-    #         # Start the mission
-    #         try:
-    #             # Print the initial conditions
-    #             print('Connected!\n', vehicle.version, '\nmode:', vehicle.mode.name)
-    #             if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
-    #                 raise RuntimeError('SITL not armable; check EKF and initialization')
+        # Connection-specific exception handling.
+        # Bad TCP or TTY connections
+        except OSError as exc:
+            raise RuntimeError(f"Could not connect to the Flight-Controller: {exc}") from exc
+        # API Errors
+        except APIException:
+            logger.exception("DroneKit connection timed out!")
+            sys.exit(1)
+        # Other errors
+        except Exception as ex:
+            logger.exception("Unexpected error while connecting: %s", ex)
+            sys.exit(1)
+        # This block executes only when init_drone() succeeds.
+        else: # attempt to execute the PL mission
+            try:
+                # Print the initial conditions
+                print('Connected!\n', vehicle.version, '\nmode:', vehicle.mode.name)
+                if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
+                    raise RuntimeError('SITL not armable; check EKF and initialization')
 
-    #             # Enable GUIDED flightmode
-    #             vehicle.mode = VehicleMode('GUIDED')
-    #             if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
-    #                 raise RuntimeError('GUIDED not confirmed')
+                # Enable GUIDED flightmode
+                vehicle.mode = VehicleMode('GUIDED')
+                if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
+                    raise RuntimeError('GUIDED not confirmed')
 
-    #             # Arm the drone
-    #             vehicle.armed = True
-    #             if not _wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
-    #                 raise RuntimeError('Arming not confirmed')
+                # Arm the drone
+                vehicle.armed = True
+                if not _wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
+                    raise RuntimeError('Arming not confirmed')
 
-    #             # Start the takeoff process
-    #             print(f'Armed!\nCommanding takeoff to {args.altitude}m...')
-    #             takeoff_started = True
-    #             vehicle.simple_takeoff(alt=args.altitude)
-    #             target_height = (0.85 * args.altitude)
-    #             if not _wait_until(
-    #                 predicate=lambda: vehicle.location.global_relative_frame.alt >= target_height,
-    #                 timeout_s=45
-    #             ):
-    #                 raise RuntimeError('Takeoff altitude not reached')
+                # Start the takeoff process
+                print(f'Armed!\nCommanding takeoff to {target_altitude}m...')
+                vehicle.simple_takeoff(alt=target_altitude)
+                target_height = (0.85 * target_altitude)
+                if not _wait_until(
+                    predicate=lambda: vehicle.location.global_relative_frame.alt >= target_height,
+                    timeout_s=45
+                ):
+                    raise RuntimeError('Takeoff altitude not reached')
 
-    #             print('Altitude reached!\nBeginning test now...')
-    #             precision_landing(vehicle=vehicle)
+                print('Altitude reached!\nBeginning test now...')
+                precision_landing(vehicle=vehicle)
 
-    #         finally:
-    #             # Only after this program has started commanding flight; never force-disarm aloft.
-    #             if takeoff_started and vehicle.armed:
-    #                 print('Requesting LAND; monitor simulator until disarmed')
-    #                 vehicle.mode = VehicleMode('LAND')
-    #                 _wait_until(lambda: vehicle.mode.name == 'LAND', timeout_s=10)
-    #                 _wait_until(lambda: not vehicle.armed, timeout_s=90)
+            finally:
+                # Only after this program has started commanding flight; never force-disarm aloft.
+                _wait_until(predicate=lambda: not vehicle.armed, timeout_s=90)
 
-    # # Mission-specific exception handling.
-    # except KeyboardInterrupt:
-    #     logger.warning("Interrupted by operator")
-    #     return 130
+    # Mission-specific exception handling.
+    except KeyboardInterrupt:
+        logger.warning("Interrupted by operator")
+        return 130
 
-    # except Exception as ex:
-    #     # Errors from config_PL_params(), precision_landing(), etc.
-    #     logger.exception("Precision-landing mission failed: %s", ex)
-    #     return 1
+    except Exception as ex:
+        # Errors from config_PL_params(), precision_landing(), etc.
+        logger.exception("Precision-landing mission failed: %s", ex)
+        return 1
 
-    # finally:
-    #     if vehicle is not None:
-    #         try:
-    #             vehicle.close()
-    #             print("\nVehicle connection closed\n")
-    #         except Exception:
-    #             logger.exception("Failed to close vehicle connection")
+    finally:
+        if vehicle is not None:
+            try:
+                vehicle.close()
+                print("\nVehicle connection closed\n")
+            except Exception:
+                logger.exception("Failed to close vehicle connection")
 
-
-    #     print("\nLogging shutdown\n")
-    #     logging_listener.stop()
-    #     logging.shutdown()
+        print("\nLogging shutdown\n")
+        logging.shutdown()
 # main()
 
 
