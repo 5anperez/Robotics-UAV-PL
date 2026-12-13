@@ -2055,3 +2055,75 @@ No claim of physical positioning accuracy or precision-landing performance is ma
 5. Keep the high-level `POSITION_ALIGN -> ORIENTATION_ALIGN` gate dependent on separate fresh/stable position observations, not merely on the RC7 activation success.
 
 **Checkpoint classification:** DroneKit↔SITL read-only communication confirmed; yaw controller unit-tested; live SITL yaw movement and RC7 command-attribution testing still pending.
+
+## Journal checkpoint: December 12, 2026
+
+### **Milestone: Synthetic ArUco observations and SITL state-machine transitions operational**
+
+**Objective:** Reproduce the physical AirByte precision-landing application's threaded detector/main-thread interaction in the ROS 2 Humble + Gazebo Harmonic + ArduPilot SITL environment. Replace camera-derived pose estimates with deterministic observations while retaining recognizable `PLState` states, detector helpers, and controller interfaces.
+
+#### Confirmed evidence and observations
+
+1. **DroneKit and vehicle control remain validated.** The local `dronekit` 2.9.2 editable installation communicates with ArduCopter SITL. On December 8, the separate guarded yaw smoke test armed, took off to its configured test threshold, commanded a relative **+20°** yaw, and reported heading convergence: initial **0.8218°**, target **20.8218°**, and final reported **20.9311°** (absolute error approximately **0.1093°**). The log subsequently reported motor disarming after LAND. `command_ack_accepted=None` denotes an unmonitored acknowledgement, **not** rejection.
+2. **Synthetic detector-only test passed.** `SITLArucoDetector` was exercised as a background publisher, with the main thread retrieving immutable, new-sequence `ArucoObservation` snapshots. The synthetic scenario supplies `ArucoMarker`, X/Y errors in **centimeters**, signed yaw in **degrees**, detection status, and a sample rate; the worker stamps each publication with a fresh monotonic timestamp and incrementing sequence number. The published snapshot includes detection statistics from the corresponding cycle.
+3. **State-transition defect identified and corrected in the proposed patch.** In `sitl_testThreadPL.py`, a `break` immediately after `SEARCHING → ORIENTATION_ALIGN` exited the entire `while` loop before the yaw controller could execute. Additional `break` statements also interrupted later transitions. The outer `finally` previously waited for disarm without necessarily issuing LAND, then closed DroneKit after a timeout. The resulting hover/stall was a **control-flow defect**, not evidence that `Condition.wait()` or `notify_all()` was malfunctioning.
+4. **User-reported integration improvement:** After selectively incorporating the state-machine updates, the user confirmed that the current state transitions work. **A new complete terminal trace for that particular integrated build was not supplied**, so this checkpoint does not independently certify every transition, yaw outcome, LAND confirmation, or final disarm for that build. The December 8 separate yaw smoke test remains the recorded command-to-motion measurement.
+5. **Current test scope is intentionally narrower than the production PL mission.** The synthetic experiment may proceed from `SEARCHING` directly to `ORIENTATION_ALIGN`, bypassing `POSITION_ALIGN` because X/Y errors are scripted as zero. `PRECISION_DESCENT` currently means ordinary LAND without target-guided descent; no `LANDING_TARGET` stream, camera, OpenCV detection, or rangefinder is required.
+
+#### Implementation and architectural decisions
+
+- **Preserve counterparts, not wholesale rewrites.** Keep the physical script's high-level `precision_landing()` layout, the `PLState` enum and `set_PLState()`/`get_PLState()` helpers, `_record_detection()`, detection-statistics subscriptions, and detector startup/shutdown semantics where useful. Limit changes to dependencies and behavior necessary for SITL.
+- **Unified observation interface.** Retain `ArucoMarker`, `SyntheticObservation`, `ArucoObservation`, and `DetectionStats`. The detector's published observation holds marker identity, pose errors, sequence, timestamp, and a same-cycle statistics snapshot. Compatibility aliases allow older `x_error`/`y_error` access while explicitly identifying the units as centimeters.
+- **Thread coordination.** A `Condition` provides both mutual exclusion for the shared snapshot and notification to a waiting subscriber. `read_observation(after_sequence=n)` waits for a published sequence **greater than** `n`; this is a latest-value subscriber, not a FIFO guarantee. `stop()` sets the stop event and notifies waiting readers so they need not wait for their timeout. The consumer/main thread still owns mission transitions.
+- **One controller command per alignment attempt.** A blocking call to `align_orientation_detailed()` pauses the calling **main thread** while the separate detector worker continues publishing. The main loop must not issue a new yaw command on every iteration. The returned controller result is evidence for an SM decision, not direct evidence of marker-relative convergence.
+- **Landing and altitude distinction.** For initial SITL takeoff checks, `vehicle.location.global_relative_frame.alt` is an EKF-derived *relative-to-home* estimate; it is not downward ground range. Do not force-disarm simply because relative altitude is low. LAND should be requested explicitly, and mission completion should await an appropriate disarmed/landed indication. This is a preliminary SITL policy, not a replacement for the physical mission's rangefinder/landing verification.
+
+#### Current test-state model
+
+```mermaid
+flowchart TD
+    I[INACTIVE] --> S[SEARCHING]
+    S -->|Synthetic target available| O[ORIENTATION_ALIGN]
+    O -->|Yaw command and heading verified| D[PRECISION_DESCENT: LAND only]
+    D -->|ArduPilot reports disarmed| M[MISSION_END]
+    O -->|Failure| F[Safe landing / failure handling]
+    S -->|No valid target| S
+```
+
+**Important:** The diagram records the intended *initial synthetic SITL experiment*. The broader production specification still includes `POSITION_ALIGN`, `VERIFY_ALIGNMENT`, `VERIFY_LANDING`, `HOLD`, and other failure transitions. Those were not exercised by this minimal test.
+
+#### Testing scope and remaining evidence
+
+| Check | Status | Evidence boundary |
+| --- | --- | --- |
+| Editable DroneKit import and SITL UDP connection | Confirmed previously | Interpreter/package and successful telemetry tests |
+| +20° yaw command and simulated heading convergence | Confirmed December 8 | Heading error ~0.1093°; separate smoke-test log |
+| Threaded synthetic publisher and main-thread consumption | User-confirmed detector-only run | Synthetic input, not camera perception |
+| Corrected state progression | User reports working after selective integration | No new full integrated flight log attached |
+| `POSITION_ALIGN` / Precision Loiter AUX commands | Pending | Planned next controller milestone |
+| 150-sample / 90% reliability gate and target-loss recovery | Deferred for initial experiment | Not validated by four-sample or always-detected scenarios |
+| Marker-relative yaw re-observation after command | Deferred | Heading convergence alone is insufficient |
+| Real lidar, ArUco camera, and `LANDING_TARGET` guidance | Deferred | Perception-pipeline phase |
+
+#### Next milestone: Position-controller command-path validation
+
+1. Preserve the working SITL and orientation-controller baseline in Git before changing it further.
+2. Adapt the physical `positionController.py` with minimal changes to its public methods and control sequence; do not imply that mock X/Y errors produce actual Precision Loiter movement.
+3. Verify effective SITL configuration (`RC7_OPTION=39`, relevant channel calibration and `RC_OPTIONS`/`RC_OVERRIDE_TIME` policies) with an AirByte-owned parameter file where appropriate.
+4. Exercise LOITER mode confirmation, the required throttle-input safeguard, RC7 high activation, and override release. Compare live `RC_CHANNELS`/DroneKit readback with SITL DataFlash `RCIN.C7` and `RCI2.OMask` (RC7 bit = 64). Keep *AUX input verified* separate from *lateral target alignment verified*.
+5. Retain the backlog: post-command telemetry timestamps, observer freshness enforcement, command acknowledgement correlation, full recovery/HOLD policies, and the future migration of relevant SITL improvements back into the physical scripts.
+
+**Checkpoint classification:** Synthetic observation producer/consumer test passed; +20° SITL yaw motion independently recorded; selectively revised SM state transitions reported working; integrated end-to-end evidence and Precision Loiter command-path validation remain to be captured.
+
+
+
+
+
+
+
+
+
+
+
+
+

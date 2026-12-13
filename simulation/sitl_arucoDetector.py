@@ -69,7 +69,7 @@ AM2_ID = 6
 AM3_ID = 27
 ID_TO_FIND = None
 IDs_TO_FIND = [
-    AM1_ID,  # 0.67" 
+    AM1_ID,  # 0.67"
     AM2_ID,  # 1.85"
     AM3_ID   # 15.75"
 ]
@@ -512,7 +512,8 @@ class SITLArucoDetector:
         timeout_s: float = 2.0,
         after_sequence: int | None = None,
     ) -> ArucoObservation:
-        """Read latest immutable sample; optionally wait for a *newer* sequence.
+        """
+        Read latest immutable sample; optionally wait for a *newer* sequence.
 
         Raises TimeoutError if no eligible sample arrives; raises RuntimeError if
         the worker fails or stops before the requested sample is available.
@@ -524,11 +525,16 @@ class SITLArucoDetector:
             if not self._started:
                 raise RuntimeError("Start the detector before reading observations")
             while True:
+                # Verify there is no current errors
                 if self._worker_error is not None:
                     raise RuntimeError("Detector worker failed") from self._worker_error
+                
+                # Get the latest observation
                 current = self._observation
                 if current is not None and (after_sequence is None or current.sequence > after_sequence):
                     return current
+                
+                # If the latest observation isnt available, then an error occured
                 if self._stop_event.is_set() or (self._thread is not None and not self._thread.is_alive()):
                     raise RuntimeError("Detector stopped before a matching observation arrived")
                 remaining = deadline - monotonic()

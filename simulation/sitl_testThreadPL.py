@@ -121,7 +121,7 @@ def end_mission(vehicle: Vehicle, detector: SITLArucoDetector, landed_height: fl
 
     # End the mission when the drone is in land flight mode and it is on the ground
     if landed:
-        detector.set_PLState(new_state=PLState.MISSION_END)     # freeze stats (false misses)
+        # detector.set_PLState(new_state=PLState.MISSION_END)     # freeze stats (false misses)
         detector.stop()                                         # stop image processing
         vehicle.disarm(wait=True, timeout=15)                   # disarm the drone
 
@@ -249,11 +249,16 @@ def precision_landing(vehicle: Vehicle | None) -> None:
             # STATE 1: Searching.
             if detector.get_PLState() == PLState.SEARCHING:
                 # Let the detector populate the error components
-                if x is None or y is None or yaw is None:
+                if not observation.detected or x is None or y is None or yaw is None:
+                    print("\n* Observations are not populated yet...\n")
                     continue
 
                 # Begin aligning orientation once a pose error is available
                 detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
+                continue
+
+            # STATE 2: align position
+            if detector.get_PLState() == PLState.POSITION_ALIGN:
                 continue
 
             # STATE 3: Orientation alignment
@@ -280,7 +285,7 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                 continue
 
             if detector.get_PLState() == PLState.MISSION_END:
-                _wait_until(lambda: not vehicle.armed, timeout_s=90)
+                print("\nLanding...")
                 continue
 
     finally:
@@ -430,12 +435,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         else: # attempt to execute the PL mission
             try:
                 # Print the initial conditions
-                print('Connected!\n', vehicle.version, '\nmode:', vehicle.mode.name)
+                print('\nSITL - ', vehicle.version, '\nFlight Mode:', vehicle.mode.name)
                 if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
                     raise RuntimeError('SITL not armable; check EKF and initialization')
 
                 # Enable GUIDED flightmode
-                vehicle.mode = VehicleMode('GUIDED')
+                vehicle.mode = VehicleMode(name='GUIDED')
                 if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
                     raise RuntimeError('GUIDED not confirmed')
 
@@ -445,7 +450,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     raise RuntimeError('Arming not confirmed')
 
                 # Start the takeoff process
-                print(f'Armed!\nCommanding takeoff to {target_altitude}m...')
+                print(f'The copter is now armed!\nCommanding takeoff to {target_altitude}m...')
                 vehicle.simple_takeoff(alt=target_altitude)
                 target_height = (0.85 * target_altitude)
                 if not _wait_until(
