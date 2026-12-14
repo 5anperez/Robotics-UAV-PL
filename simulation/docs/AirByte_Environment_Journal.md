@@ -2116,7 +2116,104 @@ flowchart TD
 **Checkpoint classification:** Synthetic observation producer/consumer test passed; +20° SITL yaw motion independently recorded; selectively revised SM state transitions reported working; integrated end-to-end evidence and Precision Loiter command-path validation remain to be captured.
 
 
+## Journal checkpoint: December 12, 2026
 
+### **Milestone: Synthetic Perception and SITL State Machine Integration 🚁**
+
+**Objective:** Develop and validate a threaded synthetic perception pipeline that reproduces the fundamental behavior of the physical AirByte precision-landing application while operating within ROS 2 Humble, Gazebo Harmonic, and ArduPilot SITL.
+
+The implementation retains the physical application's state-machine structure and familiar controller interfaces while replacing camera-based perception with deterministic synthetic observations.
+
+#### Confirmed achievements
+
+**1. First successful orientation-controller SITL flight**
+
+On December 8, the upgraded orientation controller successfully executed a commanded +20° yaw maneuver.
+
+Recorded results:
+
+| Measurement | Value |
+|---|---|
+| Initial heading | 0.8218° |
+| Target heading | 20.8218° |
+| Final heading | 20.9311° |
+| Absolute heading error | 0.1093° |
+| Controller result | `HEADING_VERIFIED` |
+
+The drone successfully armed, took off, rotated, and subsequently reported disarming after LAND.
+
+This verifies the DroneKit-to-ArduPilot command-to-motion pipeline for the tested yaw maneuver. It does not establish marker-relative alignment.
+
+**2. Threaded synthetic perception implemented**
+
+The new `SITLArucoDetector` produces immutable `ArucoObservation` snapshots containing:
+
+- Marker identity and physical dimensions.
+- Synthetic X/Y position errors and yaw error.
+- Detection status and statistical information.
+- Monotonic timestamps.
+- Incrementing observation sequence numbers.
+
+The detector publishes observations continuously from a background thread. The main thread retrieves snapshots using `read_observation()`.
+
+The detector-only experiment was successfully executed.
+
+**3. State-machine execution defect identified**
+
+The initial SITL state machine incorrectly used `break` after transitioning from `SEARCHING` to `ORIENTATION_ALIGN`.
+
+This terminated the entire processing loop before the orientation controller could execute.
+
+The defect was identified as a control-flow error rather than a thread-synchronization problem.
+
+The proposed correction uses appropriate state progression, preserving execution of subsequent state handlers.
+
+**4. State-transition implementation validated**
+
+After selectively integrating the proposed corrections, the current state-transition implementation was reported working in SITL.
+
+The implementation preserves the original `PLState` enum, state getter/setter methods, detector statistics, and main-thread orchestration pattern.
+
+A complete new terminal trace was not supplied, so individual results from the latest integrated flight remain to be documented separately.
+
+#### Architectural decisions
+
+The synthetic detector will preserve the original application's observation-subscription philosophy while consolidating separately published pose estimates and detection statistics into one coherent observation structure.
+
+The `Condition` synchronization mechanism supports blocking reads of newly published observations without requiring continuous polling.
+
+The orientation controller may execute synchronously within the main thread during initial testing, while the independent synthetic perception worker continues publishing.
+
+The state machine must ensure that a controller is invoked only once per authorized alignment attempt.
+
+#### Simulation-specific behavior
+
+The current simulation substitutes deterministic synthetic observations for camera-based ArUco perception.
+
+For preliminary takeoff-height checks, the application uses ArduPilot's EKF-derived altitude relative to home instead of the physical drone's downward-facing rangefinder.
+
+This substitution is specific to the current simulation and must not be interpreted as equivalent to ground-clearance measurement.
+
+The initial state-machine experiment also bypasses `POSITION_ALIGN`, and `PRECISION_DESCENT` currently executes an ordinary LAND operation without precision-landing target guidance.
+
+#### Next milestone: Position Controller
+
+Develop the SITL-compatible position controller while preserving the verified structure of its physical counterpart.
+
+The first experiment will validate command execution rather than lateral vehicle movement.
+
+Required verification includes:
+
+1. LOITER flight-mode request and confirmation.
+2. Throttle-input safeguard.
+3. RC7 Precision Loiter activation.
+4. Effective RC-channel readback.
+5. Override attribution using SITL DataFlash records.
+6. Safe release of channel overrides.
+
+The command-verification lifecycle, observation freshness enforcement, and complete perception integration remain scheduled for later development.
+
+**Checkpoint classification:** Synthetic detector operational; orientation-controller SITL flight validated; state transitions reported working after selective integration; position-controller implementation is the next milestone.
 
 
 

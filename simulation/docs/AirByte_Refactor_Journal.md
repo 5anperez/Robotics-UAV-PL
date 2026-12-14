@@ -1,8 +1,10 @@
-## Refactor checkpoint: December 12, 2026
+# AirByte Robotics 🚁 Migration & Refactor Record
+
+## Journal Start: December 12, 2026
 
 ### **Milestone: Establishing a SITL-to-physical PL migration ledger**
 
-**Objective:** Track every substantive change introduced while developing the `sitl_arucoDetector.py`, `sitl_testThreadPL.py`, and controller counterparts, including changes that should **not** propagate to the physical F450 mission. This journal records candidate refactors and the evidence needed to port them safely; it does not mean the physical files have already been modified.
+**Objective:** Track every substantive change introduced while developing the `sitl_arucoDetector.py`, `sitl_testThreadPL.py`, and controller counterparts, including changes that should **not** propagate to the physical F450 mission. This journal records candidate refactors and the evidence needed to port them safely; it does not mean the physical files have already been modified. Without a migration record, it would be remarkably easy to forget which improvements should eventually reach the physical drone and which were simply conveniences introduced for SITL.
 
 **Source baseline:** Physical `arucoDetector.py`, `testThreadPL.py`, and the existing position/orientation controllers. **SITL work:** `SITLArucoDetector`, synthetic observations, SM control-flow fixes, and the upgraded orientation-controller testing interface. **Integration caveat:** The latest suggested patch was integrated *selectively*, so the exact local implementation of every proposed fix is not independently confirmed.
 
@@ -54,3 +56,221 @@ The simulation's *synthetic data generator*, hardcoded marker poses/angles, skip
 Porting is **not yet approved**. Update the ledger after the position controller is exercised in SITL: record effective `RC7_OPTION`, live `RC_CHANNELS`, DataFlash `RCIN.C7` / `RCI2.OMask`, LOITER and throttle-override safety, and the override-release behavior. Categorize new changes as `PORT`, `EVALUATE`, `SITL-ONLY`, or `DEFER` rather than treating every passing simulator modification as a production improvement.
 
 **Checkpoint classification:** First migration ledger drafted; synthetic-observation architecture is a strong physical-port candidate, but no physical migration or new F450 flight validation is claimed.
+
+## Refactor checkpoint: December xx, 2026
+
+## Refactor checkpoint: December 12, 2026
+
+### **Milestone: Synthetic Perception Architecture and State Machine Refactoring**
+
+**Objective:** Document software changes introduced during SITL development and establish a controlled migration strategy for applying suitable improvements to the physical AirByte precision-landing application.
+
+The simulation counterparts must remain sufficiently similar to their physical implementations to support incremental development, debugging, and eventual integration.
+
+Not every simulation modification should be transferred to the physical aircraft.
+
+#### Refactor classification
+
+| Classification | Meaning |
+|---|---|
+| **PORT** | Intended for integration into the physical application following testing. |
+| **EVALUATE** | Potentially useful, but requires further architectural analysis. |
+| **SITL-ONLY** | Simulation-specific behavior that should not replace physical functionality. |
+| **DEFER** | Planned improvement that is not required for the current milestone. |
+
+#### 1. Unified observation architecture
+
+**Classification:** PORT
+
+**Affected components:**
+- `arucoDetector.py`
+- `testThreadPL.py`
+- `sitl_arucoDetector.py`
+- `sitl_testThreadPL.py`
+
+**Original implementation:**
+
+The physical detector stores and publishes pose errors and detection statistics through separate methods and data structures.
+
+Although these operations are individually synchronized, the main thread can retrieve pose estimates and statistical information originating from different detection cycles.
+
+**New implementation:**
+
+The SITL detector publishes immutable `ArucoObservation` snapshots containing pose errors, detection statistics, marker information, timestamps, and observation sequence numbers.
+
+**Advantages:**
+
+- Consistent perception snapshots.
+- Explicit coordinate units.
+- Improved synchronization between producer and consumer.
+- Reduced ambiguity in state-transition authorization.
+- Foundation for freshness and stale-data detection.
+- Easier substitution between synthetic and physical perception sources.
+
+**Physical migration requirement:**
+
+Adapt the physical detector to publish the unified observation structure and modify the physical state machine to consume it.
+
+Preserve the actual camera, OpenCV detection, marker-selection, and landing-target functionality.
+
+**Status:** Implemented in the synthetic detector; physical migration pending.
+
+#### 2. Condition-based observation synchronization
+
+**Classification:** EVALUATE
+
+**Original implementation:**
+
+The detector uses `Lock` objects to protect shared state and provide synchronized access to observations and detection statistics.
+
+**New implementation:**
+
+The synthetic detector uses `Condition` to coordinate observation publishing and consumption.
+
+The main thread can request an observation newer than a previously received sequence number.
+
+The detector signals waiting consumers whenever a new observation becomes available.
+
+**Advantages:**
+
+- Consumers can wait efficiently for fresh observations.
+- Reduced need for continuous polling.
+- Explicit notification during detector shutdown.
+- Supports future observation freshness policies.
+
+**Physical migration requirement:**
+
+Determine whether the physical application's consumption pattern benefits from condition-based waiting.
+
+The original `Lock` implementation remains valid when callers only require the most recent available observation.
+
+**Status:** Operational in SITL; physical adoption undecided.
+
+#### 3. State-machine control-flow correction
+
+**Classification:** PORT
+
+**Affected component:** `testThreadPL.py`
+
+**Finding:**
+
+Using `break` after a state transition terminates the enclosing processing loop rather than advancing to the next state handler.
+
+This prevented execution of the orientation controller in the initial SITL integration.
+
+**Modification:**
+
+Use appropriate loop-continuation behavior after a successful state transition.
+
+Reserve loop termination for intentional mission completion or exceptional conditions.
+
+**Physical migration requirement:**
+
+Audit every state handler for premature loop termination, accidental repeated controller execution, and unintended state resets.
+
+**Status:** Corrected in the proposed SITL patch; relevant changes selectively integrated and reported working.
+
+#### 4. Controller invocation and result propagation
+
+**Classification:** PORT
+
+**Finding:**
+
+Controllers must not execute repeatedly simply because the main state-machine loop continues running.
+
+Furthermore, command transmission and successful completion are separate outcomes.
+
+**Modification:**
+
+Execute the orientation controller once per authorized alignment attempt and inspect its returned result.
+
+The controller verifies vehicle-heading convergence. The state machine determines whether that evidence permits progression.
+
+**Physical migration requirement:**
+
+Adopt structured controller results and explicit command-attempt ownership.
+
+Retain fresh marker-relative observations as a separate requirement for final alignment verification.
+
+**Status:** Orientation-controller behavior validated in a separate SITL yaw flight; comprehensive SM verification remains under development.
+
+#### 5. Simulation-specific altitude source
+
+**Classification:** SITL-ONLY
+
+**Original implementation:**
+
+The physical precision-landing application uses a downward-facing rangefinder to estimate distance to the surface.
+
+**SITL implementation:**
+
+The current Iris simulation does not provide the required DroneKit rangefinder measurement.
+
+For preliminary takeoff checks, the simulation uses:
+
+`vehicle.location.global_relative_frame.alt`
+
+This is an EKF-derived altitude relative to the home reference.
+
+**Important distinction:**
+
+Altitude relative to home is not equivalent to distance above the terrain immediately beneath the aircraft.
+
+Consequently, this substitution must not be transferred blindly to the physical mission.
+
+**Physical migration requirement:**
+
+Preserve the physical rangefinder-based measurement path.
+
+When simulated lidar is introduced, restore the appropriate range-dependent functionality in SITL.
+
+**Status:** Simulation-specific substitution; physical migration not recommended.
+
+#### 6. Synthetic perception and simulated alignment
+
+**Classification:** SITL-ONLY
+
+The synthetic detector replaces real camera measurements with deterministic observations.
+
+The current test scenario assumes the aircraft is laterally aligned with the target while a nonzero yaw correction remains.
+
+This allows the state machine to bypass position alignment and exercise the orientation controller.
+
+The current `PRECISION_DESCENT` test also uses ordinary LAND rather than vision-guided precision descent.
+
+These simplifications isolate application logic from the perception system.
+
+**Physical migration requirement:**
+
+Retain the actual detector, Precision Loiter functionality, and MAVLink landing-target pipeline.
+
+Only the standardized observation interface should migrate from the synthetic architecture.
+
+#### 7. Deferred refactors
+
+**Classification:** DEFER
+
+The following improvements remain in the development backlog:
+
+- Observation freshness enforcement and post-command timestamp correlation.
+- Full controller command-lifecycle management.
+- Marker-switch detection-window reset.
+- Target-loss and recovery policies.
+- Stable-alignment verification.
+- Integration of the position controller.
+- Complete state-machine ownership separation.
+- Physical-mission regression testing after migration.
+
+These changes should be introduced incrementally and validated independently.
+
+#### Migration policy
+
+Before integrating any simulation-derived improvement into the physical application, preserve the existing working source, identify affected interfaces, execute appropriate unit and SITL regression tests, and document the physical testing required.
+
+The successful operation of a synthetic test is not sufficient evidence that the same implementation is safe for physical flight.
+
+#### Next checkpoint
+
+The next refactor checkpoint will document the SITL position controller, including LOITER mode transitions, throttle override behavior, Precision Loiter AUX activation, RC-channel verification, and override-release semantics.
+
+**Checkpoint classification:** Observation architecture identified as a physical-mission refactor candidate; thread synchronization under evaluation; SITL-only substitutions documented; physical migration pending.
