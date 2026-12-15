@@ -57,8 +57,6 @@ Porting is **not yet approved**. Update the ledger after the position controller
 
 **Checkpoint classification:** First migration ledger drafted; synthetic-observation architecture is a strong physical-port candidate, but no physical migration or new F450 flight validation is claimed.
 
-## Refactor checkpoint: December xx, 2026
-
 ## Refactor checkpoint: December 12, 2026
 
 ### **Milestone: Synthetic Perception Architecture and State Machine Refactoring**
@@ -72,7 +70,7 @@ Not every simulation modification should be transferred to the physical aircraft
 #### Refactor classification
 
 | Classification | Meaning |
-|---|---|
+| --- | --- |
 | **PORT** | Intended for integration into the physical application following testing. |
 | **EVALUATE** | Potentially useful, but requires further architectural analysis. |
 | **SITL-ONLY** | Simulation-specific behavior that should not replace physical functionality. |
@@ -274,3 +272,24 @@ The successful operation of a synthetic test is not sufficient evidence that the
 The next refactor checkpoint will document the SITL position controller, including LOITER mode transitions, throttle override behavior, Precision Loiter AUX activation, RC-channel verification, and override-release semantics.
 
 **Checkpoint classification:** Observation architecture identified as a physical-mission refactor candidate; thread synchronization under evaluation; SITL-only substitutions documented; physical migration pending.
+
+## Refactor checkpoint: December 15, 2026
+
+### Proposed entries for the *next* checkpoint (not yet validated)
+
+**State:** Planned / pending experiments, not completed migrations.
+
+- **Common controller results, PORT after SITL validation.** Consolidate `OrientationStatus`/`PositionStatus` into a shared `AlignmentStatus`, and `OrientationResult`/`PositionResult` into a common `AlignmentResult` with state-specific evidence fields. Keep distinct semantics for vehicle-heading alignment vs AUX-input activation.
+- **DroneKit centralization, EVALUATE.** Replace duplicate polling with actual `modernizeMaster` `wait_for`, `wait_for_armable`, `wait_for_mode`, and (after semantic testing) `wait_for_alt` / `wait_simple_takeoff`. Note `wait_for_mode` sets the mode, `wait_for` raises `TimeoutError` and returns `None`, and zero timeout is effectively unbounded in this branch.
+- **SM/controller configuration ownership, EVALUATE.** SM owns `.parm` overlay and verifies `RC7_OPTION=39` before issuing a POSITION_ALIGN attempt; controller verifies requested command execution. No duplicate parameter mutations inside controller.
+- **RC-input baseline, PORT after policy design.** Capture pre-override RC3/RC7 readings per attempt in `PositionResult` for evidence. Do **not** blindly restore sampled PWM values: release using `None`, and verify the effective fallback RC inputs.
+- **Autonomous-mode handoff, PORT before physical test.** Confirm GUIDED or another safe autonomous mode **before** releasing RC3; on handoff failure preserve overrides and invoke the owning mission's recovery policy. Evaluate explicit RC7-low AUX deactivation as a separate operation; releasing a high override does not guarantee AUX is off.
+- **RC override timeout/keepalive, DEFER.** Measure `RC_OVERRIDE_TIME` in SITL with P07. `-1` prevents timeout but can leave overrides active after a companion/link failure; favor bounded timeout plus safe refresh/cleanup for physical tests. Preserve tested physical configuration until reviewed.
+- **RC channel monitoring, EVALUATE.** Use `RC_CHANNELS` message readback (stage 2). Verify `RCI2.OMask` via DataFlash separately (stage 3); do not claim the mask is exposed by `modernizeMaster`.
+- **ChannelsOverride channel isolation, EVALUATE.** `modernizeMaster` constructs 8-field MAVLink messages with zeros in unspecified channel slots, which means *release* in channels 1–8. Consider whether preserving overrides set by other components requires a distinct API behavior using UINT16_MAX for "ignore".
+- **Physical/SITL constraints, SITL-ONLY.** Keep synthetic X/Y and yaw observations, EKF altitude vs rangefinder, omission of `LANDING_TARGET`, and command-only position tests documented as simulation shortcuts. Never interpret them as proved physical lateral alignment.
+- **Full flight/cmd lifecycle, DEFER.** Refresh semantics, time-correlated observations, state-transition authorizations, command acknowledgments where available, target-loss recovery, and proper descent/landing gates.
+
+Do not assign final migration-register IDs until these are reconciled against the user's canonical record to avoid duplicate identifiers.
+
+## Refactor checkpoint: December xx, 20yy

@@ -435,29 +435,45 @@ def main(argv: Sequence[str] | None = None) -> int:
         else: # attempt to execute the PL mission
             try:
                 # Print the initial conditions
+                # print('\nSITL - ', vehicle.version, '\nFlight Mode:', vehicle.mode.name)
+                # if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
+                #     raise RuntimeError('SITL not armable; check EKF and initialization')
+
+                # # Enable GUIDED flightmode
+                # vehicle.mode = VehicleMode(name='GUIDED')
+                # if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
+                #     raise RuntimeError('GUIDED not confirmed')
+
+                # # Arm the drone
+                # vehicle.armed = True
+                # if not _wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
+                #     raise RuntimeError('Arming not confirmed')
+                
+                # Print the initial conditions
                 print('\nSITL - ', vehicle.version, '\nFlight Mode:', vehicle.mode.name)
-                if not _wait_until(predicate=lambda: vehicle.is_armable, timeout_s=45):
-                    raise RuntimeError('SITL not armable; check EKF and initialization')
-
+                vehicle.wait_for_armable(timeout=45)
+                
                 # Enable GUIDED flightmode
-                vehicle.mode = VehicleMode(name='GUIDED')
-                if not _wait_until(predicate=lambda: vehicle.mode.name == 'GUIDED', timeout_s=10):
-                    raise RuntimeError('GUIDED not confirmed')
-
+                vehicle.wait_for_mode(mode="GUIDED", timeout=10)
+                
                 # Arm the drone
-                vehicle.armed = True
-                if not _wait_until(predicate=lambda: vehicle.armed, timeout_s=15):
-                    raise RuntimeError('Arming not confirmed')
+                vehicle.arm(wait=True, timeout=15)
 
+                # # Start the takeoff process
+                # print(f'The copter is now armed!\nCommanding takeoff to {target_altitude}m...')
+                # vehicle.simple_takeoff(alt=target_altitude)
+                # target_height = (0.85 * target_altitude)
+                # if not _wait_until(
+                #     predicate=lambda: vehicle.location.global_relative_frame.alt >= target_height,
+                #     timeout_s=45
+                # ):
+                #     raise RuntimeError('Takeoff altitude not reached')
+                
                 # Start the takeoff process
-                print(f'The copter is now armed!\nCommanding takeoff to {target_altitude}m...')
-                vehicle.simple_takeoff(alt=target_altitude)
-                target_height = (0.85 * target_altitude)
-                if not _wait_until(
-                    predicate=lambda: vehicle.location.global_relative_frame.alt >= target_height,
-                    timeout_s=45
-                ):
-                    raise RuntimeError('Takeoff altitude not reached')
+                print(
+                    f'The copter is now armed!\nCommanding takeoff to {target_altitude}m...'
+                )
+                vehicle.wait_simple_takeoff(alt=target_altitude, epsilon=0.15, timeout=45)
 
                 print('Altitude reached!\nBeginning test now...')
                 precision_landing(vehicle=vehicle)
@@ -493,11 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 # Name-Main (Main Guard): Main entry point.
 if __name__ == "__main__":
     raise SystemExit(main())
-    
-    
-    
-    
-    
+
 
 
 
