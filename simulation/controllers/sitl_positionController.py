@@ -1,0 +1,240 @@
+"""AirByte SITL position-controller counterpart: command-path test, not XY control.
+
+Preserves the four original controller functions.  The main state machine owns
+parameter configuration and transitions.  No camera, LANDING_TARGET, takeoff,
+landing, or connection lifecycle is implemented here.
+
+Verified against the API shape of 5anperez/dronekit-python modernizeMaster.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum, auto
+from threading import Event, Lock
+from time import monotonic
+
+from dronekit import Vehicle
+
+LOITER_FM = "LOITER"
+GUIDED_FM = "GUIDED"
+RC3_HOVER_PWM = 1500
+RC7_PRECLOITER_PWM = 2000
+RC7_PRECLOITER_OPTION = 39
+
+
+class PositionStatus(Enum):
+    CONFIG_NOT_VERIFIED = auto()
+    ACTIVATION_FAILED = auto()
+    DWELL_FAILED = auto()
+    HANDOFF_OR_RELEASE_FAILED = auto()
+    INPUT_VERIFIED = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class RCSample:
+    elapsed_s: float
+    rc3_pwm: int
+    rc7_pwm: int
+
+
+@dataclass(frozen=True, slots=True)
+class PositionResult:
+    """Command/input evidence only; not evidence of lateral convergence."""
+    status: PositionStatus
+    reason: str
+    initial_rc3_pwm: int | None
+    initial_rc7_pwm: int | None
+    dwell_samples: tuple[RCSample, ...] = ()
+    guided_handoff_confirmed: bool = False
+    overrides_released: bool = False
+    # None: ArduPilot RCI2.OMask has not been checked in the DataFlash log.
+    override_mask_verified: bool | None = None
+
+    @property
+    def success(self) -> bool:
+        return self.status is PositionStatus.INPUT_VERIFIED
+
+
+def verify_configuration(vehicle: Vehicle) -> bool:
+    """Stage 1 guard for the SM. Reads parameters; never changes them."""
+    return vehicle.parameters.get("RC7_OPTION") == RC7_PRECLOITER_OPTION
+
+
+def _verify_rc_input(
+    vehicle: Vehicle,
+    *,
+    channel: int,
+    expected_pwm: int,
+    timeout_s: float = 3.0,
+) -> bool:
+    """Stage 2: subscribe FIRST, issue override, wait for fresh RC_CHANNELS."""
+    matched = Event()
+    field = f"chan{channel}_raw"
+
+    def listener(_vehicle, _name, message):
+        if getattr(message, field, None) == expected_pwm:
+            matched.set()
+
+    vehicle.add_message_listener("RC_CHANNELS", listener)
+    try:
+        vehicle.channels.overrides[str(channel)] = expected_pwm
+        return matched.wait(timeout=timeout_s)
+    finally:
+        vehicle.remove_message_listener("RC_CHANNELS", listener)
+
+
+def verify_rc3_input(vehicle: Vehicle, timeout_s: float = 3.0) -> bool:
+    return _verify_rc_input(
+        vehicle, channel=3, expected_pwm=RC3_HOVER_PWM, timeout_s=timeout_s
+    )
+
+
+def verify_rc7_input(vehicle: Vehicle, timeout_s: float = 3.0) -> bool:
+    return _verify_rc_input(
+        vehicle, channel=7, expected_pwm=RC7_PRECLOITER_PWM, timeout_s=timeout_s
+    )
+
+
+def set_flightmode(vehicle: Vehicle, flightMode: str, timeout_s: float = 10.0) -> None:
+    """ModernizeMaster's wait_for_mode() BOTH sets the mode and waits for it."""
+    vehicle.wait_for_mode(flightMode, timeout=timeout_s)
+
+
+def enable_precision_loiter(
+    vehicle: Vehicle,
+    *,
+    rc_timeout_s: float = 3.0,
+    mode_timeout_s: float = 10.0,
+) -> None:
+    """Keep the physical controller's RC3 -> LOITER -> RC7 sequence."""
+    if not verify_rc3_input(vehicle, timeout_s=rc_timeout_s):
+        raise TimeoutError("RC3=1500 not confirmed by RC_CHANNELS")
+
+    if vehicle.mode.name != LOITER_FM:
+        set_flightmode(vehicle, LOITER_FM, timeout_s=mode_timeout_s)
+
+    if not verify_rc7_input(vehicle, timeout_s=rc_timeout_s):
+        raise TimeoutError("RC7=2000 not confirmed by RC_CHANNELS")
+
+
+def _record_dwell(vehicle: Vehicle, dwell_s: float) -> tuple[RCSample, ...]:
+    """Passively record RC3 and RC7 during the original five-second dwell.
+
+    No overrides are retransmitted here. This deliberately exposes timeout
+    behavior. A separate live test should establish timeout policy first.
+    """
+    samples: list[RCSample] = []
+    lock = Lock()
+    started = monotonic()
+
+    def listener(_vehicle, _name, message):
+        sample = RCSample(
+            elapsed_s=monotonic() - started,
+            rc3_pwm=int(message.chan3_raw),
+            rc7_pwm=int(message.chan7_raw),
+        )
+        with lock:
+            samples.append(sample)
+
+    vehicle.add_message_listener("RC_CHANNELS", listener)
+    try:
+        Event().wait(timeout=dwell_s)
+    finally:
+        vehicle.remove_message_listener("RC_CHANNELS", listener)
+    with lock:
+        return tuple(samples)
+
+
+def disable_precision_loiter(vehicle: Vehicle, mode_timeout_s: float = 10.0) -> None:
+    """Hand control back to GUIDED BEFORE releasing the RC3 safeguard.
+
+    If mode handoff fails, leave RC overrides untouched and let the owning
+    SITL mission apply its explicit flight-recovery policy (normally LAND).
+    """
+    if vehicle.mode.name != GUIDED_FM:
+        set_flightmode(vehicle, GUIDED_FM, timeout_s=mode_timeout_s)
+
+    vehicle.channels.overrides["7"] = None
+    vehicle.channels.overrides["3"] = None
+
+
+def align_position_detailed(
+    vehicle: Vehicle,
+    x: float,
+    y: float,
+    *,
+    configuration_verified: bool = False,
+    dwell_s: float = 5.0,
+) -> PositionResult:
+    """Verify the RC command path from POSITION_ALIGN. Never assess X/Y here.
+
+    The SM should call verify_configuration() before this method. Stage 3
+    (RCI2.OMask) remains an offline DataFlash-log check and is NOT asserted.
+    The caller owns TAKEOFF, LAND, timeout policy, and state transitions.
+    """
+    initial3 = vehicle.channels["3"]
+    initial7 = vehicle.channels["7"]
+
+    if not configuration_verified:
+        return PositionResult(
+            PositionStatus.CONFIG_NOT_VERIFIED,
+            "SM has not confirmed RC7_OPTION=39",
+            initial3,
+            initial7,
+        )
+
+    status = PositionStatus.INPUT_VERIFIED
+    reason = "RC3 and RC7 observed at requested PWM during the dwell"
+    samples: tuple[RCSample, ...] = ()
+    handoff = False
+    released = False
+
+    try:
+        print(f"\nAligning position: x={x} cm, y={y} cm (command-level SITL test)")
+        enable_precision_loiter(vehicle)
+        samples = _record_dwell(vehicle, dwell_s=dwell_s)
+        if not samples or not all(
+            s.rc3_pwm == RC3_HOVER_PWM and s.rc7_pwm == RC7_PRECLOITER_PWM
+            for s in samples
+        ):
+            status = PositionStatus.DWELL_FAILED
+            reason = "RC3/RC7 did not remain at the requested PWM in observed dwell samples"
+        elif samples[-1].elapsed_s < max(0.0, dwell_s - 1.0):
+            status = PositionStatus.DWELL_FAILED
+            reason = "No RC_CHANNELS sample near the end of the dwell"
+
+    except Exception as exc:
+        status = PositionStatus.ACTIVATION_FAILED
+        reason = f"Position-controller activation failed: {exc}"
+
+    finally:
+        try:
+            disable_precision_loiter(vehicle)
+            handoff = vehicle.mode.name == GUIDED_FM
+            released = ("3" not in vehicle.channels.overrides and
+                        "7" not in vehicle.channels.overrides)
+        except Exception as exc:
+            status = PositionStatus.HANDOFF_OR_RELEASE_FAILED
+            reason = f"Safe GUIDED handoff or override release failed: {exc}"
+
+    if status is PositionStatus.INPUT_VERIFIED and not (handoff and released):
+        status = PositionStatus.HANDOFF_OR_RELEASE_FAILED
+        reason = "GUIDED handoff or local override removal was not confirmed"
+
+    result = PositionResult(
+        status=status,
+        reason=reason,
+        initial_rc3_pwm=initial3,
+        initial_rc7_pwm=initial7,
+        dwell_samples=samples,
+        guided_handoff_confirmed=handoff,
+        overrides_released=released,
+    )
+    if result.success:
+        print("Precision Loiter activation input verified!")
+    return result
+
+
+def align_position(vehicle: Vehicle, x: float, y: float, **kwargs) -> bool:
+    """SM-compatible Boolean facade; detailed evidence remains available."""
+    return align_position_detailed(vehicle, x, y, **kwargs).success
