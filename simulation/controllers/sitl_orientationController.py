@@ -244,7 +244,7 @@ def _wait_for_heading(
 
 
 
-def align_orientation_detailed(
+def _align_orientation_detailed(
     vehicle: Vehicle,
     yaw_deg: float,
     speed: float = DEFAULT_YAW_SPEED,
@@ -391,7 +391,7 @@ def align_orientation_detailed(
         target_heading_deg=plan.target_heading_deg,
         last_heading_deg=last
     )
-# align_orientation_detailed()
+# _align_orientation_detailed()
 
 
 
@@ -402,8 +402,8 @@ def _align_orientation(
     **kwargs,
 ) -> bool:
     """Backwards-compatible SM API: True only if vehicle heading was verified."""
-    result = align_orientation_detailed(vehicle, yaw_deg, speed, **kwargs)
-    LOGGER.info("align_orientation status=%s reason=%s", result.status.name, result.reason)
+    result = _align_orientation_detailed(vehicle, yaw_deg, speed, **kwargs)
+    LOGGER.info(msg=f"align_orientation status={result.status.name} reason={result.reason}")
     return result.success
 # align_orientation()
 

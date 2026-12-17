@@ -33,7 +33,7 @@ from sitl_arucoDetector import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[0] / 'controllers'))
 from sitl_orientationController import _align_orientation
-from sitl_positionController import verify_configuration, align_position_detailed
+from sitl_positionController import _align_position
 
 
 
@@ -206,8 +206,8 @@ def precision_landing(vehicle: Vehicle | None) -> None:
     sObservation = SyntheticObservation(
         detected=True,
         marker_id=synthetic_marker_small.markerId,
-        x_error_cm=0.0,
-        y_error_cm=0.0,
+        x_error_cm=10.3,
+        y_error_cm=13.6,
         yaw_error=-20.0,
         sequence=1,
         timestamp=monotonic(),
@@ -225,14 +225,13 @@ def precision_landing(vehicle: Vehicle | None) -> None:
     detector.start()
     position_attempted = False
     last_seq: int | None = None
-    samples = 4
     idx = 0
 
     try:
         # While not ∈ LAND flight mode
         while not end_mission(vehicle, detector, landed_height=LANDED_HEIGHT):
             idx += 1
-            print(f"\n--- Observation {idx}/{samples} ---")
+            print(f"\n--- Observation {idx} ---")
 
             # Monitor the detector thread
             if not detector.is_running():
@@ -264,37 +263,14 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                 if position_attempted:
                     raise RuntimeError("POSITION_ALIGN test must not repeat")
                 position_attempted = True
-                configured = verify_configuration(vehicle)  # P01, read-only SM guard
-                result = align_position_detailed(
-                    vehicle=vehicle, x=x, y=y,
-                    configuration_verified=configured,
-                    dwell_s=5.0,
-                )
-                print(f"Altitude after position alignment: {vehicle.location.global_relative_frame.alt}")
-                print(f"Position test result: {result.status.name}: {result.reason}")
-                print(f"RC3/RC7 baseline: {result.initial_rc3_pwm}/{result.initial_rc7_pwm}")
-                print(f"RC_CHANNELS samples during dwell: {len(result.dwell_samples)}")
-                for sample in result.dwell_samples:
-                    print(f"  t={sample.elapsed_s:.2f}s RC3={sample.rc3_pwm} RC7={sample.rc7_pwm}")
-                print("Stage 3 RCI2.OMask: UNVERIFIED (inspect BIN log after test)")
-                
+                align_position(vehicle=vehicle, detector=detector, x_in=x, y_in=y)
                 sleep(15)
-                
-                if result.success:
-                    print("\nReached target position!\n")
-                else:
-                    print("Alignment failed. Check log...")
-
-                detector.set_PLState(new_state=PLState.PRECISION_DESCENT)
-                sleep(15)
-                
-                # Begin aligning orientation once our position is aligned
-                # detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
                 continue
 
             # STATE 3: Orientation alignment
             if detector.get_PLState() == PLState.ORIENTATION_ALIGN:
                 align_orientation(vehicle=vehicle, detector=detector, yaw_in=yaw)
+                sleep(15)
                 continue
 
             # State 4: PL (no precision yet, just land)
@@ -316,7 +292,9 @@ def precision_landing(vehicle: Vehicle | None) -> None:
 
 
 
-def align_position(vehicle: Vehicle, x: float, y: float) -> None:
+def align_position(
+    vehicle: Vehicle, detector: SITLArucoDetector, x_in: float, y_in: float
+) -> None:
     """
     The confidence/reliability gate:
     SEARCHING
@@ -340,11 +318,17 @@ def align_position(vehicle: Vehicle, x: float, y: float) -> None:
     # Enable LOITER flight mode
     # Enable precision loiter to align laterally
     print("\nAligning position now...\n")
+    successful = _align_position(vehicle=vehicle, x=x_in, y=y_in)
+    
+    if successful:
+        print("\nUAV position alignment verified!\n")
+        detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
+    else:
+        print("Alignment failed. Check log...")
+        detector.set_PLState(new_state=PLState.MISSION_END)
 
     # analyze the success rate
-    print("Reached target position!")
-
-    # Disable precision loiter
+    
 # align_position()
 
 
@@ -358,21 +342,20 @@ def align_orientation(
     # Enable GUIDED flight mode
     # Send MAVLink yaw command to align heading
     print("\nAligning orientation now...\n")
-
     successful = _align_orientation(
         vehicle=vehicle,
         yaw_deg=yaw_in
     )
 
     if successful:
-        print("Vehicle heading alignment verified!")
+        print("\nUAV heading alignment verified!\n")
         detector.set_PLState(new_state=PLState.PRECISION_DESCENT)
     else:
         print("Alignment failed. Check log...")
         detector.set_PLState(new_state=PLState.MISSION_END)
 
     # analyze the success rate
-    print("Reached target orientation!")
+    
 # align_orientation()
 
 
@@ -431,27 +414,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Reset the rc7 option for testing purposes
             # vehicle.parameters.set('rc7_option', 40, 3, True)
             
-            # print("RC7_OPTION:", vehicle.parameters.get(name="RC7_OPTION"))
-            # print("RC_OVERRIDE_TIME:", vehicle.parameters.get(name="RC_OVERRIDE_TIME"))
-            # print("RC_OPTIONS:", vehicle.parameters.get(name="RC_OPTIONS"))
-            
-            # Test B
+            # Disable the rc override timer
             set_new_timer = vehicle.parameters.set(name='rc_override_time', value=-1.0, retries=3, wait_ready=True)
             if not set_new_timer:
                 print("\nThe new timer was never set!\n")
 
             # Configure Precision Loiter AUX function.
-            # vehicle.parameters['RC7_OPTION'] = 39
             perc_loiter_configured = vehicle.parameters.set(
                 name='rc7_option', value=39, retries=3, wait_ready=True
             )
             if not perc_loiter_configured:
-                print("\nPrecision Loiter was not configured properly!\n")
-                return 1
+                raise RuntimeError("Unable to confirm RC7_OPTION configuration")
 
-            print("RC7_OPTION:", vehicle.parameters.get(name="RC7_OPTION"))
-            print("RC_OVERRIDE_TIME:", vehicle.parameters.get(name="RC_OVERRIDE_TIME"))
-            print("RC_OPTIONS:", vehicle.parameters.get(name="RC_OPTIONS"))
+            # print("RC7_OPTION:", vehicle.parameters.get(name="RC7_OPTION"))
+            # print("RC_OVERRIDE_TIME:", vehicle.parameters.get(name="RC_OVERRIDE_TIME"))
+            # print("RC_OPTIONS:", vehicle.parameters.get(name="RC_OPTIONS"))
 
             # Early land and terminate in the case when the pl method fails
             if vehicle.armed:

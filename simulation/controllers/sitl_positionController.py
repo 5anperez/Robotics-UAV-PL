@@ -59,7 +59,7 @@ class PositionResult:
 # PositionResult
 
 
-def verify_configuration(vehicle: Vehicle) -> bool:
+def _verify_configuration(vehicle: Vehicle) -> bool:
     """Stage 1 guard for the SM. Reads parameters; never changes them."""
     return vehicle.parameters.get(name="RC7_OPTION") == RC7_PRECLOITER_OPTION
 # verify_configuration()
@@ -105,7 +105,7 @@ def verify_rc7_input(vehicle: Vehicle, timeout_s: float = 3.0) -> bool:
 
 def set_flightmode(vehicle: Vehicle, flightMode: str, timeout_s: float = 10.0) -> None:
     """ModernizeMaster's wait_for_mode() BOTH sets the mode and waits for it."""
-    vehicle.wait_for_mode(flightMode, timeout=timeout_s)
+    vehicle.wait_for_mode(mode=flightMode, timeout=timeout_s)
     return None
 # set_flightmode()
 
@@ -117,12 +117,15 @@ def enable_precision_loiter(
     mode_timeout_s: float = 10.0,
 ) -> None:
     """Keep the physical controller's RC3 -> LOITER -> RC7 sequence."""
+    # RC3 ≡ throttle and hover_throttle ≡ 1500pwm, ∴ set RC3 = 1500 to hover whilst ∈ loiter fm
     if not verify_rc3_input(vehicle, timeout_s=rc_timeout_s):
         raise TimeoutError("RC3=1500 not confirmed by RC_CHANNELS")
 
+    # Set loiter fm, which is the precision loiter precursor
     if vehicle.mode.name != LOITER_FM:
         set_flightmode(vehicle, flightMode=LOITER_FM, timeout_s=mode_timeout_s)
 
+    # RC7 ≡ precision loiter fm, ∴ enable for position alignment
     if not verify_rc7_input(vehicle, timeout_s=rc_timeout_s):
         raise TimeoutError("RC7=2000 not confirmed by RC_CHANNELS")
     return None
@@ -180,7 +183,7 @@ def disable_precision_loiter(vehicle: Vehicle, mode_timeout_s: float = 10.0) -> 
 
 
 
-def align_position_detailed(
+def _align_position_detailed(
     vehicle: Vehicle,
     x: float,
     y: float,
@@ -234,9 +237,13 @@ def align_position_detailed(
     finally:
         try:
             disable_precision_loiter(vehicle)
+
+            # Confirm the required guided flightmode
             handoff = vehicle.mode.name == GUIDED_FM
-            released = ("3" not in vehicle.channels.overrides and
-                        "7" not in vehicle.channels.overrides)
+            released = (
+                "3" not in vehicle.channels.overrides and
+                "7" not in vehicle.channels.overrides
+            )
         except Exception as exc:
             status = PositionStatus.HANDOFF_OR_RELEASE_FAILED
             reason = f"Safe GUIDED handoff or override release failed: {exc}"
@@ -246,7 +253,7 @@ def align_position_detailed(
         status = PositionStatus.HANDOFF_OR_RELEASE_FAILED
         reason = "GUIDED handoff or local override removal was not confirmed"
 
-    result = PositionResult(
+    return PositionResult(
         status=status,
         reason=reason,
         initial_rc3_pwm=initial3,
@@ -255,13 +262,27 @@ def align_position_detailed(
         guided_handoff_confirmed=handoff,
         overrides_released=released,
     )
+# _align_position_detailed()
+
+
+def _align_position(vehicle: Vehicle, x: float, y: float, **kwargs) -> bool:
+    """SM-compatible Boolean facade; detailed evidence remains available."""
+    configured = _verify_configuration(vehicle) 
+    result = _align_position_detailed(
+        vehicle=vehicle, x=x, y=y,
+        configuration_verified=configured,
+        **kwargs,
+    )
+    print(f"Altitude after position alignment: {vehicle.location.global_relative_frame.alt}")
+    print(f"Position test result: {result.status.name}: {result.reason}")
+    print(f"RC3/RC7 baseline: {result.initial_rc3_pwm}/{result.initial_rc7_pwm}")
+    print(f"RC_CHANNELS samples during dwell: {len(result.dwell_samples)}")
+    for sample in result.dwell_samples:
+        print(f"  t={sample.elapsed_s:.2f}s RC3={sample.rc3_pwm} RC7={sample.rc7_pwm}")
+    print("Stage 3 RCI2.OMask: UNVERIFIED (inspect BIN log after test)")
+    
+    # result = _align_position_detailed(vehicle, x, y, **kwargs)
     if result.success:
         print("Precision Loiter activation input verified!")
-    return result
-# align_position_detailed
-
-
-def align_position(vehicle: Vehicle, x: float, y: float, **kwargs) -> bool:
-    """SM-compatible Boolean facade; detailed evidence remains available."""
-    return align_position_detailed(vehicle, x, y, **kwargs).success
+    return result.success 
 # align_position()
