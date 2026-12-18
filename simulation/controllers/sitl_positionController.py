@@ -1,4 +1,5 @@
-"""AirByte SITL position-controller counterpart: command-path test, not XY control.
+"""
+AirByte SITL position-controller counterpart: command-path test, not XY control.
 
 Preserves the four original controller functions.  The main state machine owns
 parameter configuration and transitions.  No camera, LANDING_TARGET, takeoff,
@@ -105,6 +106,7 @@ def verify_rc7_input(vehicle: Vehicle, timeout_s: float = 3.0) -> bool:
 
 def set_flightmode(vehicle: Vehicle, flightMode: str, timeout_s: float = 10.0) -> None:
     """ModernizeMaster's wait_for_mode() BOTH sets the mode and waits for it."""
+    print(f"\nDisabling {vehicle.mode.name}, and enabling {flightMode} now...\n")
     vehicle.wait_for_mode(mode=flightMode, timeout=timeout_s)
     return None
 # set_flightmode()
@@ -173,9 +175,12 @@ def disable_precision_loiter(vehicle: Vehicle, mode_timeout_s: float = 10.0) -> 
     If mode handoff fails, leave RC overrides untouched and let the owning
     SITL mission apply its explicit flight-recovery policy (normally LAND).
     """
+    # NOTE that we implicitly disable the precision loiter fm by enabling guided fm such that the 
+    # channel override release is safely ignored, and the craft thereby continues to hover
     if vehicle.mode.name != GUIDED_FM:
         set_flightmode(vehicle, flightMode=GUIDED_FM, timeout_s=mode_timeout_s)
 
+    # Release the channel overrides
     vehicle.channels.overrides["7"] = None
     vehicle.channels.overrides["3"] = None
     return None
@@ -281,7 +286,6 @@ def _align_position(vehicle: Vehicle, x: float, y: float, **kwargs) -> bool:
         print(f"  t={sample.elapsed_s:.2f}s RC3={sample.rc3_pwm} RC7={sample.rc7_pwm}")
     print("Stage 3 RCI2.OMask: UNVERIFIED (inspect BIN log after test)")
     
-    # result = _align_position_detailed(vehicle, x, y, **kwargs)
     if result.success:
         print("Precision Loiter activation input verified!")
     return result.success 

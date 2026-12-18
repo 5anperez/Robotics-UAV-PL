@@ -315,8 +315,7 @@ def align_position(
             ↓
     ArduPilot uses those target measurements to center itself
     """
-    # Enable LOITER flight mode
-    # Enable precision loiter to align laterally
+    # Enable LOITER flight mode, then enable precision loiter to align laterally
     print("\nAligning position now...\n")
     successful = _align_position(vehicle=vehicle, x=x_in, y=y_in)
     
@@ -328,7 +327,7 @@ def align_position(
         detector.set_PLState(new_state=PLState.MISSION_END)
 
     # analyze the success rate
-    
+    return None
 # align_position()
 
 
@@ -339,8 +338,7 @@ def align_orientation(
     """
     Align the drone's orientation via yaw movement command
     """
-    # Enable GUIDED flight mode
-    # Send MAVLink yaw command to align heading
+    # Enable GUIDED flight mode, then send a MAVLink yaw command to align heading
     print("\nAligning orientation now...\n")
     successful = _align_orientation(
         vehicle=vehicle,
@@ -355,7 +353,7 @@ def align_orientation(
         detector.set_PLState(new_state=PLState.MISSION_END)
 
     # analyze the success rate
-    
+    return None
 # align_orientation()
 
 
@@ -414,10 +412,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Reset the rc7 option for testing purposes
             # vehicle.parameters.set('rc7_option', 40, 3, True)
             
-            # Disable the rc override timer
-            set_new_timer = vehicle.parameters.set(name='rc_override_time', value=-1.0, retries=3, wait_ready=True)
+            # Disable the rc override timer (SITL-Only action)
+            set_new_timer = vehicle.parameters.set(
+                name='rc_override_time', value=-1.0, retries=3, wait_ready=True
+            )
             if not set_new_timer:
-                print("\nThe new timer was never set!\n")
+                raise RuntimeError("The new timer was never set")
 
             # Configure Precision Loiter AUX function.
             perc_loiter_configured = vehicle.parameters.set(
@@ -426,11 +426,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not perc_loiter_configured:
                 raise RuntimeError("Unable to confirm RC7_OPTION configuration")
 
+            # Print these params for testing purposes
             # print("RC7_OPTION:", vehicle.parameters.get(name="RC7_OPTION"))
             # print("RC_OVERRIDE_TIME:", vehicle.parameters.get(name="RC_OVERRIDE_TIME"))
             # print("RC_OPTIONS:", vehicle.parameters.get(name="RC_OPTIONS"))
 
-            # Early land and terminate in the case when the pl method fails
+            # Early land and terminate in the case when the pl method fails while testing
             if vehicle.armed:
                 vehicle.wait_for_mode(mode=LAND_FM, timeout=30)
                 vehicle.wait_for(

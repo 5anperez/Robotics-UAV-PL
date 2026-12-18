@@ -164,6 +164,7 @@ def verify_guided_fm(
     poll_s: float = 0.2
 ) -> bool:
     """Inspect flightmode. Request GUIDED if needed."""
+    print(f"\nDisabling {vehicle.mode.name}, and enabling {GUIDED_FM} now...\n")
     if getattr(getattr(vehicle, "mode", None), "name", None) == GUIDED_FM:
         return True
     # Enable the GUIDED flightmode, and establish a timeout
