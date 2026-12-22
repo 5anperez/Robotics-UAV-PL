@@ -48,7 +48,7 @@ class PositionResult:
     initial_rc3_pwm: int | None
     initial_rc7_pwm: int | None
     dwell_samples: tuple[RCSample, ...] = ()
-    guided_handoff_confirmed: bool = False
+    guided_handoff_confirmed: bool = False # confirm the appropriate fm
     overrides_released: bool = False
     # None: ArduPilot RCI2.OMask has not been checked in the DataFlash log.
     override_mask_verified: bool | None = None

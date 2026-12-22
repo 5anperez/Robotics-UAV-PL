@@ -188,6 +188,44 @@ flowchart TD
 
 
 
+Milestone Architecture: 12-22-26 which was the versy first fully integrated execution of the sm and the controllers
+
+flowchart TD
+    A["SITLArucoDetector<br/>Synthetic observations at 10 Hz"]
+    B["PL State Machine<br/>sitl_testThreadPL.py"]
+    C["Position Controller<br/>RC3 + RC7 + LOITER"]
+    D["Orientation Controller<br/>GUIDED + CONDITION_YAW"]
+    E["ArduPilot SITL<br/>Copter 4.8.0-dev"]
+    F["Gazebo Harmonic<br/>Simulated Iris"]
+    G["LAND + Disarm"]
+
+    A -->|"ArucoObservation"| B
+    B -->|"POSITION_ALIGN"| C
+    C -->|"DroneKit / MAVLink"| E
+    C -->|"PositionResult"| B
+    B -->|"ORIENTATION_ALIGN"| D
+    D -->|"DroneKit / MAVLink"| E
+    D -->|"OrientationResult"| B
+    E <-->|"Vehicle dynamics"| F
+    B -->|"PRECISION_DESCENT"| G
+    G --> E
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

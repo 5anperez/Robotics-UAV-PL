@@ -81,6 +81,7 @@ class AlignmentPlan:
         """
         Get some initial values.
         """
+        # NOTE THAT THIS MIGHT BE THE SECOND "VALIDATION" YOUVE PERFORMED, W/ THE 1ST BEING IN THE 'DETAILED' METHOD!!!
         # Value validation
         if not all(
             _finite_number(value=x) for x in
@@ -130,7 +131,7 @@ class OrientationResult:
     """
     status: OrientationStatus
     reason: str
-    mode_confirmed: bool = False
+    mode_confirmed: bool = False # confirm the appropriate fm
     command_sent: bool = False
     heading_verified: bool = False
     initial_heading_deg: float | None = None

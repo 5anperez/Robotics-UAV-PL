@@ -39,7 +39,7 @@ from dronekit import Vehicle
 # -----------------------------------------------------------------------------
 # Constants: Logging
 # -----------------------------------------------------------------------------
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(name=__name__)
 PRINT_WIDTH = 30
 LOG_THROTTLE = 30.0
 
@@ -124,11 +124,17 @@ class PLState(Enum):
 
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ArucoMarker:
     """One immutable ArUco marker."""
     markerId: int = 0
     sizeCm: float = 0.0
+    
+    def __post_init__(self) -> None:
+        if isinstance(self.markerId, bool) or not isinstance(self.markerId, int) or self.markerId < 0:
+            raise ValueError("markerId must be a nonnegative integer")
+        if not math.isfinite(self.sizeCm) or self.sizeCm <= 0:
+            raise ValueError("sizeCm must be a finite positive value")
 # ArucoMarker
 
 
@@ -228,6 +234,32 @@ PoseError = tuple[
 
 
 
+def _validate_scenario(marker: ArucoMarker, inputs: SyntheticObservation) -> None:
+    if not isinstance(marker, ArucoMarker) or not isinstance(inputs, SyntheticObservation):
+        raise TypeError("current_marker must be ArucoMarker and inputs must be SyntheticObservation")
+    if marker.markerId != inputs.marker_id:
+        raise ValueError("current_marker.markerId must match inputs.marker_id")
+    if not isinstance(inputs.detected, bool):
+        raise ValueError("detected must be bool")
+    if isinstance(inputs.sequence, bool) or not isinstance(inputs.sequence, int) or inputs.sequence < 0:
+        raise ValueError("sequence must be a nonnegative integer")
+    if not math.isfinite(inputs.timestamp):
+        raise ValueError("timestamp must be finite")
+    if inputs.detected:
+        for attr in ("x_error_cm", "y_error_cm", "yaw_error"):
+            value = getattr(inputs, attr)
+            if value is None or isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value):
+                raise ValueError(f"{attr} must be a finite number when detected=True")
+    else:
+        # Missed detections are represented by None errors in the publication.
+        for attr in ("x_error_cm", "y_error_cm", "yaw_error"):
+            value = getattr(inputs, attr)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value)):
+                raise ValueError(f"{attr} must be finite or None")
+# _validate_scenario()
+
+
+
 
 # -----------------------------------------------------------------------------
 # Main Class
@@ -267,6 +299,11 @@ class SITLArucoDetector:
 
         ---
         """
+        _validate_scenario(current_marker, inputs)
+        if not isinstance(publish_rate_hz, (float, int)) or not math.isfinite(publish_rate_hz) or not 0 < publish_rate_hz <= 1000:
+            raise ValueError("publish_rate_hz must be finite and in (0, 1000]")
+        if isinstance(window_size, bool) or not isinstance(window_size, int) or window_size < 1:
+            raise ValueError("window_size must be a positive integer")
 
         # Logistical members
         self.vehicle = vehicle

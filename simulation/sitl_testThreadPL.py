@@ -98,48 +98,78 @@ def init_drone() -> Vehicle:
 
 
 
-def end_mission(vehicle: Vehicle, detector: SITLArucoDetector, landed_height: float) -> bool:
+# def end_mission(vehicle: Vehicle, detector: SITLArucoDetector, landed_height: float) -> bool:
+#     """
+#     Current ordering:
+#     1. stop counting
+#     2. stop detector
+#     3. disarm the vehicle
+#     4. join the threads
+#     5. stop camera
+#     6. report/print the success rate
+#     7. close vehicle
+#     8. write final log records
+#     9. stop logging listener
+#     10. shut down logging
+
+#     This method handles 1-3, while 4-6 is handled by the detector.close() method in the finally-block, and the rest, e.g., 7-10, are handled in main().
+#     """
+#     # NOTE Q: WILL THIS SHORT CIRCUIT IF NOT IN LAND MODE, OR WILL THE PYTHON INTERPRETOR STILL CHECK THE RANGEFINDER DISTANCE?
+#     landed = (
+#         (vehicle.mode.name == LAND_FM) and
+#         (vehicle.location.global_relative_frame.alt <= landed_height)
+#     )
+
+#     # End the mission when the drone is in land flight mode and it is on the ground
+#     if landed:
+#         # detector.set_PLState(new_state=PLState.MISSION_END)     # freeze stats (false misses)
+#         detector.stop()                                         # stop image processing
+#         vehicle.disarm(wait=True, timeout=15)                   # disarm the drone
+
+#         print('-' * PRINT_WIDTH)
+#         print("\nThe drone should now be disarmed!\n")
+#         print('-' * PRINT_WIDTH)
+#         # time.sleep(5)
+#         print('-' * PRINT_WIDTH)
+#         print("\nEnding the mission now...\n")
+#         print('-' * PRINT_WIDTH)
+#         logger.debug(msg="The drone should now be disarmed!")
+#         logger.debug(msg="Ending the mission now...")
+#         return True
+#     # O/w, continue
+#     return False
+# # end_mission()
+
+def end_mission(vehicle: Vehicle, detector: SITLArucoDetector) -> bool:
     """
-    Current ordering:
-    1. stop counting
-    2. stop detector
-    3. disarm the vehicle
-    4. join the threads
-    5. stop camera
-    6. report/print the success rate
-    7. close vehicle
-    8. write final log records
-    9. stop logging listener
-    10. shut down logging
+    A SITL specific version of our PL end mission method
+    
+    Args:
+        `vehicle` (`Vehicle`): the current SITL copter instance
+        `detector` (`SITLArucoDetector`): a synthetic perception solution for testing
 
-    This method handles 1-3, while 4-6 is handled by the detector.close() method in the finally-block, and the rest, e.g., 7-10, are handled in main().
+    Returns:
+        bool: `True` when the mission is ending and in the correct state
+        
+    ---
+    
+    📝 NOTE: 
+    The key change is that MISSION_END completion is based on an observed disarmed state rather than an estimated height followed by a forced disarm request.
     """
-    # NOTE Q: WILL THIS SHORT CIRCUIT IF NOT IN LAND MODE, OR WILL THE PYTHON INTERPRETOR STILL CHECK THE RANGEFINDER DISTANCE?
-    landed = (
-        (vehicle.mode.name == LAND_FM) and
-        (vehicle.location.global_relative_frame.alt <= landed_height)
-    )
 
-    # End the mission when the drone is in land flight mode and it is on the ground
-    if landed:
-        # detector.set_PLState(new_state=PLState.MISSION_END)     # freeze stats (false misses)
-        detector.stop()                                         # stop image processing
-        vehicle.disarm(wait=True, timeout=15)                   # disarm the drone
+    if detector.get_PLState() != PLState.MISSION_END:
+        return False
 
-        print('-' * PRINT_WIDTH)
-        print("\nThe drone should now be disarmed!\n")
-        print('-' * PRINT_WIDTH)
-        # time.sleep(5)
-        print('-' * PRINT_WIDTH)
-        print("\nEnding the mission now...\n")
-        print('-' * PRINT_WIDTH)
-        logger.debug(msg="The drone should now be disarmed!")
-        logger.debug(msg="Ending the mission now...")
-        return True
-    # O/w, continue
-    return False
+    if vehicle.armed:
+        return False
+
+    detector.stop()
+
+    print("\nArduPilot reports disarmed.")
+    print("Ending the mission now...")
+
+    return True
 # end_mission()
-
 
 
 def print_observation(observation: ArucoObservation) -> None:
@@ -194,10 +224,8 @@ def precision_landing(vehicle: Vehicle | None) -> None:
     LANDED_HEIGHT = 0.5 # ∈ meters
 
     # Thresholds for the pose error
-    MIN_POSITION_ERROR = -5
-    MAX_POSITION_ERROR = 5
-    MAX_ORIENTATION_ERROR = 5
-    MIN_ORIENTATION_ERROR = -5
+    POSITION_TOLERANCE = 5
+    ORIENTATION_TOLERANCE = 5
 
     synthetic_marker_small = ArucoMarker(markerId=6, sizeCm=4.67)
     # synthetic_marker_big = ArucoMarker(markerId=27, sizeCm=40)
@@ -229,7 +257,7 @@ def precision_landing(vehicle: Vehicle | None) -> None:
 
     try:
         # While not ∈ LAND flight mode
-        while not end_mission(vehicle, detector, landed_height=LANDED_HEIGHT):
+        while not end_mission(vehicle, detector):
             idx += 1
             print(f"\n--- Observation {idx} ---")
 
@@ -263,7 +291,15 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                 if position_attempted:
                     raise RuntimeError("POSITION_ALIGN test must not repeat")
                 position_attempted = True
-                align_position(vehicle=vehicle, detector=detector, x_in=x, y_in=y)
+                
+                # Execute a 2-layer state-transition authorization policy  
+                command_verified = align_position(vehicle=vehicle, detector=detector, x_in=x, y_in=y)
+                position_verified = (
+                    abs(observation.x_error) <= ORIENTATION_TOLERANCE and
+                    abs(observation.y_error) <= ORIENTATION_TOLERANCE
+                )
+                if command_verified and position_verified:
+                    detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
                 sleep(15)
                 continue
 
@@ -294,9 +330,11 @@ def precision_landing(vehicle: Vehicle | None) -> None:
 
 def align_position(
     vehicle: Vehicle, detector: SITLArucoDetector, x_in: float, y_in: float
-) -> None:
+) -> bool:
     """
+    ---
     The confidence/reliability gate:
+    ```m
     SEARCHING
         │
         │ last 20 scored observations exist
@@ -305,8 +343,10 @@ def align_position(
         │
         ▼
     POSITION_ALIGN
-
+    ```
+    ---
     The mechanics:
+    ```m
     set state = `POSITION_ALIGN`
             ↓
     ArucoDetector continuously emits `LANDING_TARGET`
@@ -314,20 +354,22 @@ def align_position(
     `enable_precision_loiter()`
             ↓
     ArduPilot uses those target measurements to center itself
+    ```
+    ---
     """
     # Enable LOITER flight mode, then enable precision loiter to align laterally
     print("\nAligning position now...\n")
     successful = _align_position(vehicle=vehicle, x=x_in, y=y_in)
     
+    # Log/print the outcome
     if successful:
         print("\nUAV position alignment verified!\n")
-        detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
+        # detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
     else:
         print("Alignment failed. Check log...")
-        detector.set_PLState(new_state=PLState.MISSION_END)
+        # detector.set_PLState(new_state=PLState.MISSION_END)
 
-    # analyze the success rate
-    return None
+    return successful
 # align_position()
 
 
@@ -337,6 +379,9 @@ def align_orientation(
 ) -> None:
     """
     Align the drone's orientation via yaw movement command
+    
+    TODO:
+    - WHAT INFO DOES THE SM NEED FROM THE DETAILS?
     """
     # Enable GUIDED flight mode, then send a MAVLink yaw command to align heading
     print("\nAligning orientation now...\n")
