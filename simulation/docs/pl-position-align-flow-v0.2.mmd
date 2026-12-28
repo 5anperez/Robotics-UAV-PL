@@ -1,0 +1,22 @@
+flowchart TD
+    A([Enter POSITION_ALIGN]) --> B{Vehicle airborne and healthy?}
+    B -->|No| X[HOLD / recover]
+    B -->|Yes| C[Verify RC calibration and RC7_OPTION = 39]
+    C --> D{Configuration valid?}
+    D -->|No| X
+    D -->|Yes| E[Establish throttle-safe RC3 policy]
+    E --> F[Request LOITER]
+    F --> G{LOITER confirmed within timeout?}
+    G -->|No| X
+    G -->|Yes| H[Request RC7 high / enable AUX 39]
+    H --> I[Observe effective RC7 and override evidence]
+    I --> J{Activation input verified?}
+    J -->|No| X
+    J -->|Yes| K{Test-only command-path milestone?}
+    K -->|Yes| L([Report PCTRL_COMMAND_VERIFIED, no mission transition])
+    K -->|No| M[Wait for fresh target-relative XY observations]
+    M --> N{XY stable within tolerance?}
+    N -->|No, valid target| M
+    N -->|Lost or stale| X
+    N -->|Yes| O[Safely deactivate AUX, switch mode and release overrides]
+    O --> P([ORIENTATION_ALIGN])

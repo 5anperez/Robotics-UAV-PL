@@ -1,0 +1,30 @@
+flowchart TD
+    A["GUIDED + autonomous takeoff"] --> B["POSITION_ALIGN"]
+    B --> C["Verify RC7_OPTION = 39"]
+    C --> D{"Configuration valid?"}
+
+    D -->|No| X["Fail test / safe recovery"]
+    D -->|Yes| E["Apply RC3 safeguard"]
+
+    E --> F["Request LOITER"]
+    F --> G{"LOITER confirmed?"}
+
+    G -->|No| X
+    G -->|Yes| H["Request RC7 = 2000"]
+
+    H --> I["Monitor RC_CHANNELS"]
+    I --> J{"RC7 input confirmed?"}
+
+    J -->|No| X
+    J -->|Yes| K["Record command-level success"]
+
+    K --> L["Execute safe override release"]
+    L --> M["Request LAND / monitor disarm"]
+
+    M --> N["Inspect RCI2.OMask"]
+    N --> O["Record final verification evidence"]
+
+    classDef state fill:#063d24,stroke:#46ef88,color:#ffffff
+    classDef action fill:#062b4d,stroke:#00adff,color:#ffffff
+    class B,K,O state
+    class A,C,E,F,H,I,L,M,N action

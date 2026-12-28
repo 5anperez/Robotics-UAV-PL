@@ -18,6 +18,8 @@ sequences. The sequence field makes such skips observable.
 
 # Python imports
 from __future__ import annotations
+from ast import Return
+from pickle import NONE
 from time import monotonic, time
 import math
 import logging
@@ -26,8 +28,9 @@ from enum import Enum
 from dataclasses import dataclass
 from collections import deque
 
+# NOTE THAT YOU INIT AND STORE A VEHICLE, BUT USE IT NO WHERE, SO OMIT THIS!!
 # Autopilot imports
-from dronekit import Vehicle
+# from dronekit import Vehicle
 
 
 
@@ -158,7 +161,7 @@ class DetectionStats:
 
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ArucoObservation:
     """One published snapshot, including statistics from that same cycle."""
     marker: ArucoMarker
@@ -189,12 +192,12 @@ class ArucoObservation:
 
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SyntheticObservation:
     """
     A fixed test scenario; X/Y are centimeters, yaw is degrees.
 
-    ``sequence`` seeds the first *published* sequence number. ``timestamp`` is
+    `sequence` seeds the first *published* sequence number. `timestamp` is
     a construction timestamp; each published sample gets its own timestamp.
     """
     detected: bool
@@ -268,9 +271,9 @@ class SITLArucoDetector:
     """
     Background publisher of deterministic ArUco-like observations.
 
-    ``read_observation()`` waits for the first sample by default, avoiding the
-    race where the main thread reads immediately after ``start()``. Later calls
-    return the latest snapshot unless ``after_sequence`` is provided.
+    `read_observation()` waits for the first sample by default, avoiding the
+    race where the main thread reads immediately after `start()`. Later calls
+    return the latest snapshot unless `after_sequence` is provided.
 
     ---
 
@@ -282,7 +285,7 @@ class SITLArucoDetector:
 
     def __init__(
         self,
-        vehicle: Vehicle,
+        # vehicle: Vehicle,
         current_marker: ArucoMarker,
         inputs: SyntheticObservation,
         publish_rate_hz: float,
@@ -290,7 +293,7 @@ class SITLArucoDetector:
         name: str = "SITLArucoDetector",
     ) -> None:
         """
-        ### Prepare a synthetic detector.
+        Prepare a synthetic detector.
         
         ---
 
@@ -306,7 +309,7 @@ class SITLArucoDetector:
             raise ValueError("window_size must be a positive integer")
 
         # Logistical members
-        self.vehicle = vehicle
+        # self.vehicle = vehicle
         self.name = name
         self.publish_rate_hz = float(publish_rate_hz)
         self._period_s = 1.0 / self.publish_rate_hz
@@ -370,64 +373,9 @@ class SITLArucoDetector:
             self._thread.start()
         return self
     # start()
-
-
-
-    def _snapshot_stats_locked(self) -> DetectionStats:
-        scored_runs = self._found_count + self._not_found_count
-        size = len(self._detect_window)
-        found_in_window = sum(found for _, found in self._detect_window)
-        return DetectionStats(
-            total_runs=self._total_runs,
-            scored_runs=scored_runs,
-            ignored_runs=self._total_runs - scored_runs,
-            found_count=self._found_count,
-            not_found_count=self._not_found_count,
-            lifetime_success_rate=self._found_count / scored_runs if scored_runs else None,
-            window_samples=size,
-            window_found=found_in_window,
-            rolling_success_rate=found_in_window / size if size else None,
-        )
-    # _snapshot_stats_locked()
-
-
-
-    def _publish_observation(self) -> None:
-        """Atomically classify and publish exactly one synthetic sample."""
-        now = monotonic()
-        with self._condition:
-            scenario = self.synthetic_inputs
-            marker = self._marker
-            self._total_runs += 1
-            if self._first_sample_time is None:
-                self._first_sample_time = now
-            self._last_sample_time = now
-            if not self._first_detection and scenario.detected:
-                self._first_detection = True
-            if self._first_detection:
-                if scenario.detected:
-                    self._found_count += 1
-                else:
-                    self._not_found_count += 1
-                self._detect_window.append((now, scenario.detected))
-
-            self._observation = ArucoObservation(
-                detected=scenario.detected,
-                marker_id=marker.markerId,
-                marker=marker,
-                x_error_cm=scenario.x_error_cm if scenario.detected else None,
-                y_error_cm=scenario.y_error_cm if scenario.detected else None,
-                yaw_error=scenario.yaw_error if scenario.detected else None,
-                sequence=self._next_sequence,
-                timestamp=now,
-                stats=self._snapshot_stats_locked(),
-            )
-            self._next_sequence += 1
-            self._condition.notify_all()
-    # _publish_observation()
-
-
-
+    
+    
+    
     def set_PLState(self, new_state: PLState) -> None:
         '''Setter for changing states upon transitions.'''
         current_state = self.get_PLState()
@@ -450,6 +398,97 @@ class SITLArucoDetector:
         with self._condition:
             return self._state
     # get_PLState()
+
+
+
+    def _snapshot_stats_locked(self) -> DetectionStats:
+        scored_runs = self._found_count + self._not_found_count
+        size = len(self._detect_window)
+        found_in_window = sum(found for _, found in self._detect_window)
+        return DetectionStats(
+            total_runs=self._total_runs,
+            scored_runs=scored_runs,
+            ignored_runs=self._total_runs - scored_runs,
+            found_count=self._found_count,
+            not_found_count=self._not_found_count,
+            lifetime_success_rate=self._found_count / scored_runs if scored_runs else None,
+            window_samples=size,
+            window_found=found_in_window,
+            rolling_success_rate=found_in_window / size if size else None,
+        )
+    # _snapshot_stats_locked()
+
+
+# NOTE THAT THIS METHOD IS THE ORIGINAL THAT DOES NOT ENFORCE THE STATS FREEZE UPON LANDING TOUCHDOWN!
+    # def _publish_observation(self) -> None:
+    #     """Atomically classify and publish exactly one synthetic sample."""
+    #     now = monotonic()
+    #     with self._condition:
+    #         scenario = self.synthetic_inputs
+    #         marker = self._marker
+    #         self._total_runs += 1
+            
+    #         if self._first_sample_time is None:
+    #             self._first_sample_time = now
+    #         self._last_sample_time = now
+            
+    #         if not self._first_detection and scenario.detected:
+    #             self._first_detection = True
+            
+    #         if self._first_detection:
+    #             if scenario.detected:
+    #                 self._found_count += 1
+    #             else:
+    #                 self._not_found_count += 1
+    #             self._detect_window.append((now, scenario.detected))
+
+    #         self._observation = ArucoObservation(
+    #             detected=scenario.detected,
+    #             marker_id=marker.markerId,
+    #             marker=marker,
+    #             x_error_cm=scenario.x_error_cm if scenario.detected else None,
+    #             y_error_cm=scenario.y_error_cm if scenario.detected else None,
+    #             yaw_error=scenario.yaw_error if scenario.detected else None,
+    #             sequence=self._next_sequence,
+    #             timestamp=now,
+    #             stats=self._snapshot_stats_locked(),
+    #         )
+    #         self._next_sequence += 1
+    #         self._condition.notify_all()
+    
+    
+    def _publish_observation(self) -> None:
+        """Atomically classify and publish exactly one synthetic sample."""
+        now = monotonic()
+        with self._condition:
+            if self._state == PLState.MISSION_END:
+                return  # freeze stats and observations after mission completion
+            
+            scenario = self.synthetic_inputs
+            marker = self._marker
+            if self._first_sample_time is None:
+                self._first_sample_time = now
+            self._last_sample_time = now
+
+            # Keep the original detection-statistics helper as the single writer.
+            # Condition() uses an RLock by default, so this nested call is safe.
+            self._record_detection(scenario.detected)
+
+            self._observation = ArucoObservation(
+                detected=scenario.detected,
+                marker_id=marker.markerId,
+                marker=marker,
+                x_error_cm=scenario.x_error_cm if scenario.detected else None,
+                y_error_cm=scenario.y_error_cm if scenario.detected else None,
+                yaw_error=scenario.yaw_error if scenario.detected else None,
+                sequence=self._next_sequence,
+                timestamp=now,
+                stats=self._snapshot_stats_locked(),
+            )
+            self._next_sequence += 1
+            self._condition.notify_all()
+        return None
+    # _publish_observation()
 
 
 
@@ -500,6 +539,67 @@ class SITLArucoDetector:
         return None
     # _record_detection()
 
+
+# NOTE THAT THE TWO METHODS BELOW IMPLEMENT THE SAME POLICY AS THE FREEZE STATS POLICY, BUT IN A SLIUGHTLY DIFFERENT MANNER. YOU CHOOSE THE BEST!
+    # def _record_detection(self, detected: bool, now: float | None = None) -> None:
+    #     """Single detection-counting policy. Safe to call while holding self._condition.
+
+    #     Active mission:
+    #     • every processed frame increments _total_runs
+    #     • misses before the first acquisition are ignored
+    #     • the first detection starts scoring
+    #     • later hits and misses update the counts and rolling window
+    #     MISSION_END:
+    #     • return without changing counters, the window, or the acquisition flag
+    #     """
+    #     if now is None:
+    #         now = monotonic()
+
+    #     with self._condition:
+    #         if self._state == PLState.MISSION_END:
+    #             return
+
+    #         self._total_runs += 1
+
+    #         if not self._first_detection:
+    #             if not detected:
+    #                 return
+    #             self._first_detection = True
+
+    #         if detected:
+    #             self._found_count += 1
+    #         else:
+    #             self._not_found_count += 1
+
+    #         self._detect_window.append((now, detected))
+
+
+    # def _publish_observation(self) -> None:
+    #     """Publish one snapshot. Counting changes only through _record_detection()."""
+    #     now = monotonic()
+    #     with self._condition:
+    #         scenario = self.synthetic_inputs
+    #         marker = self._marker
+
+    #         if self._state != PLState.MISSION_END:
+    #             if self._first_sample_time is None:
+    #                 self._first_sample_time = now
+    #             self._last_sample_time = now
+    #             self._record_detection(scenario.detected, now)
+
+    #         self._observation = ArucoObservation(
+    #             detected=scenario.detected,
+    #             marker_id=marker.markerId,
+    #             marker=marker,
+    #             x_error_cm=scenario.x_error_cm if scenario.detected else None,
+    #             y_error_cm=scenario.y_error_cm if scenario.detected else None,
+    #             yaw_error=scenario.yaw_error if scenario.detected else None,
+    #             sequence=self._next_sequence,
+    #             timestamp=now,
+    #             stats=self._snapshot_stats_locked(),
+    #         )
+    #         self._next_sequence += 1
+    #         self._condition.notify_all()
 
 
     def _print_stats(self) -> None:
@@ -583,7 +683,7 @@ class SITLArucoDetector:
 
 
     def subscribe_detection_stats(self) -> DetectionStats:
-        """Compatibility method; prefer ``read_observation().stats``."""
+        """Compatibility method; prefer `read_observation().stats`."""
         with self._condition:
             return self._snapshot_stats_locked()
     # subscribe_detection_stats()
@@ -597,7 +697,7 @@ class SITLArucoDetector:
         A marker switch resets the *rolling* window and acquisition flag, but
         lifetime counters still describe the entire detector session.
         """
-        # _validate_scenario(current_marker, inputs)
+        _validate_scenario(current_marker, inputs)
         with self._condition:
             if self._closed:
                 raise RuntimeError("Cannot update a closed detector")
@@ -624,7 +724,7 @@ class SITLArucoDetector:
         """
         # Time stats
         global END_TIME
-        END_TIME = time.monotonic()
+        END_TIME = monotonic()
         elapsed_time = int(END_TIME - START_TIME)
         elapsed_min, elapsed_sec = divmod(elapsed_time, 60)
 
@@ -698,7 +798,9 @@ class SITLArucoDetector:
 
 
     def close(self) -> None:
-        """Stop, join, and report statistics. Idempotent; no camera to close."""
+        """
+        Stop, join, and report statistics. Idempotent; no camera to close.
+        """
         if self._closed:
             return
 

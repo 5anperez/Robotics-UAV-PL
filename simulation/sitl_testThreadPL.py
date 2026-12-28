@@ -142,7 +142,7 @@ def init_drone() -> Vehicle:
 
 def end_mission(vehicle: Vehicle, detector: SITLArucoDetector) -> bool:
     """
-    A SITL specific version of our PL end mission method
+    A SITL specific version of the PL 'end mission' method, which is used for our naive testing, where no rangefinder is used to detect the landing state manually for freezing the statstics count, e.g., false negative counting
     
     Args:
         `vehicle` (`Vehicle`): the current SITL copter instance
@@ -269,7 +269,7 @@ def precision_landing(vehicle: Vehicle | None) -> None:
             if detector.get_PLState() == PLState.INACTIVE:
                 detector.set_PLState(new_state=PLState.SEARCHING)
 
-            # Extract the current pose error from the observation
+            # Extract the current pose error from the newest observation
             observation = detector.read_observation(after_sequence=last_seq, timeout_s=3.0)
             print_observation(observation)
             last_seq = observation.sequence
@@ -313,11 +313,20 @@ def precision_landing(vehicle: Vehicle | None) -> None:
             if detector.get_PLState() == PLState.PRECISION_DESCENT:
                 print('Requesting LAND; monitor simulator until disarmed')
                 vehicle.wait_for_mode(mode=LAND_FM, timeout=10)
+                
+                # NOTE THAT ONCE WE ADD THE LIDAR, THEN THIS STS WILL GO WITHIN END_MISSION() OG VERSION!
                 detector.set_PLState(new_state=PLState.MISSION_END)
                 continue
 
             if detector.get_PLState() == PLState.MISSION_END:
                 print("\nLanding...")
+                # NOTE THAT I ADDED THIS TO DAMPEN THE EXCESSIVE TERMINAL PRINTS!
+                # NOTE ALSO THAT OUR OG BEHAVIOR WAS DETECT.STOP->VEHICLE.DISARM, BUT NOW IT IS VEHICLE.DISARM->DETECT.STOP
+                vehicle.wait_for(
+                    condition=lambda: not vehicle.armed,
+                    timeout=90,
+                    errmsg="LAND did not conclude in disarm"
+                )
                 continue
 
     finally:

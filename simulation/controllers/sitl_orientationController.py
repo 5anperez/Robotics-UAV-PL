@@ -226,7 +226,7 @@ def _wait_for_heading(
         now = time.monotonic()
         if heading is not None:
             last = heading
-            if yaw_error_deg(target_deg, heading) <= tolerance_deg:
+            if yaw_error_deg(target=target_deg, current=heading) <= tolerance_deg:
                 if stable_since is None:
                     stable_since = now
                     stable_count = 0

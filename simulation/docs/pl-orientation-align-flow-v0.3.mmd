@@ -1,0 +1,29 @@
+
+flowchart TD
+    A["SM calls _align_orientation()"] --> B["_align_orientation_detailed()"]
+    B --> C{"Valid inputs?"}
+    C -->|No| X["INVALID_INPUT"]
+    C -->|Yes| D{"Vehicle airborne?"}
+    D -->|No| Y["NOT_AIRBORNE"]
+    D -->|Yes| E["Read current heading"]
+    E --> F{"Heading available?"}
+    F -->|No| Z["HEADING_UNAVAILABLE"]
+    F -->|Yes| G["Build AlignmentPlan"]
+    G --> H["Request / confirm GUIDED"]
+    H --> I{"GUIDED verified?"}
+    I -->|No| J["MODE_TIMEOUT"]
+    I -->|Yes| K["Re-read heading and rebase yaw target"]
+    K --> L["Send MAV_CMD_CONDITION_YAW"]
+    L --> M{"Command transmitted?"}
+    M -->|No| N["SEND_FAILED"]
+    M -->|Yes| O["Monitor heading convergence"]
+    O --> P{"Within tolerance and stable?"}
+    P -->|Yes| Q["HEADING_VERIFIED"]
+    P -->|No: timeout/mode loss| R["HEADING_TIMEOUT"]
+    Q --> S["OrientationResult.success = True"]
+    X --> T["success = False"]
+    Y --> T
+    Z --> T
+    J --> T
+    N --> T
+    R --> T

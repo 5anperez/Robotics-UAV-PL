@@ -1,0 +1,20 @@
+flowchart TD
+    A([Enter ORIENTATION_ALIGN]) --> B[Validate signed yaw measurement]
+    B --> C{"Finite and ∈ [-180°, 180°)?"}
+    C -->|No| X[Reject command / HOLD]
+    C -->|Yes| D[Check airborne and request GUIDED]
+    D --> E{GUIDED confirmed?}
+    E -->|No| X
+    E -->|Yes| F[Read vehicle heading and form relative yaw plan]
+    F --> G[Send MAV_CMD_CONDITION_YAW]
+    G --> H{Send succeeded?}
+    H -->|No| X
+    H -->|Yes| I[Monitor heading against planned target]
+    I --> J{Heading stable within tolerance before timeout?}
+    J -->|No| X
+    J -->|Yes| K{SITL command-only test?}
+    K -->|Yes| L([Report HEADING_VERIFIED only])
+    K -->|No| M[Require fresh marker-relative yaw observations]
+    M --> N{Marker yaw stable and target reliable?}
+    N -->|No| X
+    N -->|Yes| O([VERIFY_ALIGNMENT])
