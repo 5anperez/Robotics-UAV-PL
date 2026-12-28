@@ -2217,6 +2217,89 @@ The command-verification lifecycle, observation freshness enforcement, and compl
 
 
 
+# AirByte Robotics 🚁 Development Environment Journal
+## Journal checkpoint: December 23, 2026
+### **Milestone: Integrated SITL Command Path Validated; Landing and State-Machine Safety Refactor Defined**
+
+**Environment:** WSL2 Ubuntu 22.04, ROS 2 Humble, Gazebo Harmonic, ArduPilot SITL ArduCopter 4.8.0-dev, Python and AirByte DroneKit `modernizeMaster`.
+
+**Objective:** Record the first successful integration of threaded synthetic ArUco perception, the application state machine, Precision Loiter activation verification, yaw controller, and LAND behavior. Review updated software candidates before advancing to digital-twin sensor integration.
+
+### Confirmed achievements
+
+**1. Complete command-level state-machine integration reported successful.**
+
+Reported flight path:
+
+```text
+INACTIVE → SEARCHING → POSITION_ALIGN → ORIENTATION_ALIGN
+         → PRECISION_DESCENT → MISSION_END
+```
+
+ArduPilot/MAVProxy separately reported LOITER, GUIDED, LAND and `MAV_CMD_CONDITION_YAW` acceptance, `RC7: PrecisionLoiter HIGH`, later `LOW`, and eventual disarming. The new uploaded source versions have not yet undergone another recorded SITL flight.
+
+**2. Position-controller Stage 2 verified in SITL.**
+
+Baseline: RC3 = 1000 µs, RC7 = 1000 µs. The controller applied RC3 = 1500 µs and RC7 = 2000 µs. Seventeen `RC_CHANNELS` samples across the approximately five-second verification window reported both requested values. ArduPilot reported Precision Loiter HIGH and then LOW following the GUIDED handoff. Position status: `INPUT_VERIFIED`.
+
+**3. Throttle-override expiration hazard reproduced.**
+
+With `RC_OVERRIDE_TIME=3`, effective RC3 and RC7 reverted from (1500, 2000) to (1000, 1000) between sample times 3.10 s and 3.38 s. The vehicle lost altitude from approximately 3.96 to 2.04 m before the autonomous handoff recovered. With `RC_OVERRIDE_TIME=-1` in controlled SITL testing, those values remained effective and ending altitude was approximately 4.03 m. This does not establish physical safety for unlimited override lifetime.
+
+**4. Orientation controller completed its independent verification.**
+
+MAVProxy recorded an accepted `CONDITION_YAW` command; the Python controller reported vehicle-heading convergence within its configured tolerance/stability window. The synthetic marker's yaw error remained fixed, so no marker-relative convergence was proven.
+
+**5. Producer/consumer threading stable.**
+
+The synthetic detector produced 467 observations over approximately 52.61 seconds at an inter-sample rate of ~10 Hz. Main-thread reads skipped sequence values during blocking controller operations, as expected for a latest-value publisher. The current communication uses DroneKit/MAVLink directly; ROS 2 will enter the perception architecture with simulated sensors and bridges.
+
+### Code review on December 23: new source variants
+
+Reviewed `sitl_testThreadPL(8).py`, `sitl_arucoDetector(8).py`, `sitl_positionController(1).py`, and `sitl_orientationController(1).py`.
+
+**Detector:** Two candidate hybrid strategies for calling `_record_detection()` from `_publish_observation()` were inspected. The active version freezes both statistics and publication after MISSION_END, risking `read_observation(after_sequence=...)` timeouts. The alternate preserves publication while freezing statistics, and is favored for the current state-machine lifecycle. The eventual architecture should expose a detector-local `freeze_stats()` function independent of `PLState`.
+
+**Main application:** The detector constructor no longer accepts `vehicle`, but the main thread still passes it; a local import/construction test reproduced a `TypeError`. The position guard uses `ORIENTATION_TOLERANCE` instead of `POSITION_TOLERANCE`. The synthetic X/Y errors (10.3, 13.6 cm) fail ±5 cm tolerance, and failure handling currently does not enter LAND. Controller failure can still bypass LAND. The new `end_mission` correctly relies on `vehicle.armed == False`, but mode request and disarm timeout ownership need consolidation.
+
+**Flight safety:** Earlier observed `COMPONENT_ARM_DISARM: FAILED` was consistent with a prematurely issued explicit disarm from a relative-height threshold, but the precise source of eventual disarm was not established. Current recommendation is to avoid manual disarm from altitude or a single range sample and instead await ArduPilot-reported disarming after normal LAND.
+
+### The important engineering takeaway
+
+**A completed controller command is not completed target alignment.** Position-controller success means effective RC input was verified. Orientation-controller success means a vehicle heading target was verified. The synthetic observation was still (x=10.3 cm, y=13.6 cm, yaw=−20°), so perception-level alignment remained unverified. Future state changes require a successful controller outcome *and* a fresh observation satisfying target-specific tolerances.
+
+### The important engineering takeaway
+
+**A confirmed mode request is not a confirmed landing.** LAND accepted by ArduPilot, low altitude above home, touchdown confidence, and disarmed state are different observations. Keep explicit timeouts and escalation paths; no forced disarm based only on range.
+
+### The important engineering takeaway
+
+**SITL made the RC3 throttle handoff hazard reproducible.** The original field symptom was reproduced in Test A with three-second override expiration. Test B avoided that particular failure within the five-second interval, but unlimited stale overrides are a separate hazard. This is evidence for the need for a controlled finite-timeout/keepalive and failure-recovery design, not a reason to permanently disable timeouts on the physical aircraft.
+
+### The important engineering takeaway
+
+**Source reading resolves ambiguous APIs.** Inspection of ArduPilot C++ showed that auxiliary function 46 can disable MAVLink RC overrides by actively clearing them. The Python `try/finally` pattern in the controller ensures temporary `RC_CHANNELS` listeners are removed whether `wait()` returns normally or an exception occurs.
+
+### Changes prepared, not yet flight-tested
+
+- Minimal `landing_helpers.py` with `request_land()`, `await_disarm()` and `land_and_wait()`, using `modernizeMaster.wait_for_mode()` and `wait_for()`.
+- Five mock tests passed for normal landing, already-LAND, already-disarmed, timeout, and split command/confirmation operations.
+- Recommended `ABORT_LAND` state, shared landing operation, and exception-recovery fallback.
+- Incremental roadmap to transfer PLState and its helpers from detector to state-machine ownership.
+
+### Next milestones
+
+**M1. Failure recovery and landing-completion policy.** Fix interface mismatch, freeze semantics, and tolerance condition; add failure landing path, bounded disarm wait, and failure-injection tests.
+
+**M2. Controller standardization and command lifecycle.** Generic outcome/status contract for SM, domain-specific evidence retained in logs; record command timing and correlate post-command perception.
+
+**M3. Gazebo/ROS 2 lidar digital twin.** Integrate and verify simulated range/ground-clearance measurements, and distinguish surface distance from relative-home altitude and from landing confirmation.
+
+**M4. Gazebo ArUco marker world and camera.** Bridge camera image and CameraInfo to ROS 2 topics; run OpenCV ArUco perception in a node, then feed the shared observation interface and exercise closed-loop transitions.
+
+**M5. Physical counterpart migration.** Port approved reliability improvements into the physical mission incrementally, with independent preflight and flight-test evidence.
+
+**Checkpoint classification:** Command-level SM integration: **verified by reported SITL logs**. Perception-level target convergence: **deferred**. New source cleanup and safe abort: **reviewed; requires integration and new tests**.
 
 
 

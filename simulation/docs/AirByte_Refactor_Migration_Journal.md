@@ -293,3 +293,168 @@ The next refactor checkpoint will document the SITL position controller, includi
 Do not assign final migration-register IDs until these are reconciled against the user's canonical record to avoid duplicate identifiers.
 
 ## Refactor checkpoint: December xx, 20yy
+
+
+# AirByte Robotics 🚁 Migration & Refactor Record
+## Refactor checkpoint: December 23, 2026
+### Milestone: Command-level integration to reliable state-machine ownership
+
+**Scope:** Physical↔SITL counterpart migration planning; synthetic detector freeze semantics; landing and abort policy; post-command perception verification; controller-result standardization; later ROS 2 sensor adapters.
+
+**Source artifacts reviewed:** `sitl_arucoDetector(8).py`, `sitl_testThreadPL(8).py`, `sitl_positionController(1).py`, `sitl_orientationController(1).py`. The new source versions are **not yet verified in a new Gazebo flight**; findings below are from code inspection and isolated detector/helper tests. The previous integrated SITL flight was reported successful at the command level.
+
+## Migration register additions
+
+The register below proposes IDs starting at `R-028` after prior draft entries `R-020`–`R-027`. **Reconcile against the master register before merging** to avoid reusing IDs.
+
+| ID | Modification / discovery | Classification | Evidence or status | Physical-mission treatment |
+|---|---|---|---|---|
+| R-028 | Single detection-statistics writer via `_record_detection()` | PORT | Two new variants inspected; alternate favored | Preserve OpenCV source; unify counting and publication with shared timestamp |
+| R-029 | Separate statistics freeze from observation availability | PORT | Current variant can cause `read_observation()` timeout; reproduced locally | Add detector-local `freeze_stats()` independent of mission enum |
+| R-030 | Correct SITL detector constructor after removal of unused `vehicle` | SITL-ONLY | `vehicle=` now raises `TypeError`; reproduced locally | Physical detector may still require vehicle for rangefinder/LANDING_TARGET; do not mechanically port |
+| R-031 | Centralized LAND request + bounded disarm wait | PORT | Helper implemented; five mock tests pass | Verify ArduPilot landing evidence; no forced disarm from range alone |
+| R-032 | Dedicated `ABORT_LAND` SM state | EVALUATE → PORT candidate | Pseudocode proposed, not flight-tested | Differentiate normal descent from recovery; one common landing helper |
+| R-033 | Two-layer transition authorization: controller result + fresh pose | PORT | User started integrating; code has guard/transition bugs | Require current marker, freshness, thresholds and persistence |
+| R-034 | Meaningful time provenance for command lifecycle | EVALUATE | Proposed design | Use monotonic app stamps and separate ROS sim/MAVLink clocks |
+| R-035 | Controller result reduction + common `AlignmentStatus`/`AlignmentResult` | DEFER | Proposed | SM receives status/success/reason; controller-specific evidence logged |
+| R-036 | Move `PLState` and transitions out of detector into SM owner | PORT | Six-phase migration plan | Vision must not own mission decisions; preserve compatibility during migration |
+| R-037 | ROS 2 Gazebo camera and lidar adapter | SITL-ONLY implementation, PORT interface | Planned | Physical camera source shares observation interface; no simulated sensor in physical aircraft |
+| R-038 | Explicit transient MAVLink listener cleanup via `try/finally` | PORT | Currently used in position controller | Keep callback lifetime bounded, remove even on exception |
+| R-039 | RC override timeout vs low-throttle LOITER control-handoff hazard | HIGH-PRIORITY PORT | Reproduced in SITL Test A; mitigated in Test B's narrow scope | Finite timeout, keepalive, handoff and failsafe design required |
+| R-040 | AP AUX 46 disabling clears existing RC overrides | EVALUATE | Confirmed through ArduPilot C++ source review | Pilot override recovery may itself expose low throttle; analyze before deployment |
+| R-041 | Physical rangefinder vs SITL relative-home altitude | SITL-ONLY substitution | Current naive simulation has no range sensor | Do not confuse EKF relative height with ground clearance or landed state |
+| R-042 | Avoid redundant `main()` disarm waits and unsafe finally paths | PORT | Current main waits but does not always command LAND | All abort paths request/verify landing before cleanup |
+| R-043 | Correct tolerance labels/units and failed state handling | PORT | Current code uses orientation tolerance for X/Y and leaves false result unresolved | Separate `POSITION_TOLERANCE_CM` / `YAW_TOLERANCE_DEG`; explicit guard outcomes |
+
+## 1. Detector hybrid options: reviewed decision
+
+**Variant A (currently active):** `_publish_observation` holds the `Condition`, immediately returns if `_state == PLState.MISSION_END`, otherwise calls the original `_record_detection` and publishes an immutable snapshot.
+
+**Variant B (commented alternative):** `_publish_observation` always publishes a fresh `ArucoObservation`; it calls `_record_detection(detected, now)` only while active. After MISSION_END, the statistics are held constant, but the producer still publishes sequence/timestamp updates until explicitly stopped.
+
+**Decision: Variant B is preferable for the current architecture.** It prevents consumers waiting for newer observations from stalling during landing. It uses the *same* timestamp for count entry and observation publication. Keep `_record_detection` as the single statistics writer.
+
+The actual detector's `Condition()` currently uses a default reentrant lock, so `_publish_observation()` may safely call `_record_detection()` while holding `self._condition`. For the longer-term implementation, introduce `_record_detection_locked(now, detected)` to avoid nested acquisitions and leave `_record_detection()` as a compatibility wrapper if required.
+
+**Important semantic issue:** A `MISSION_END` transition currently happens immediately after LAND mode confirmation in the old main code, before automatic disarm. This is not ground contact. Decide whether statistics represent the full approach/landing or only acquisition/alignment. A `freeze_stats()` detector operation should be triggered by the selected evidence, not by a detector-owned PLState enum.
+
+### The important engineering takeaway
+
+**Freezing statistics and stopping observations are different policies.** The former protects measurement validity; the latter controls thread lifecycle. Combining them without considering `Condition.wait()` can make a correctly synchronized consumer time out. One immutable observation with a shared timestamp and statistics snapshot provides consistent evidence.
+
+## 2. Mission completion, disarm acknowledgment and landed detection
+
+The prior implementation called `vehicle.disarm(wait=True)` when LAND mode and relative-home altitude ≤ 0.5 m were observed. ArduPilot later reported an unsuccessful arm/disarm ACK followed by an actual disarm. DroneKit's wait means *the vehicle eventually reported not armed*; it does **not** attribute that state change to the specific request. The disarm could result from ArduPilot's landing detector, another operator command, or another permitted source. This is **observational completion, not command provenance**. The distinction does not make the state nondeterministic; it makes the check insufficient to attribute cause.
+
+**Policy:** Do not issue a forced disarm at a lidar or EKF threshold. In normal LAND or ABORT_LAND, request LAND once, confirm mode, then wait with a bounded timeout for observed disarm. On timeout, log a critical failure and require an explicit recovery/escalation strategy rather than claim mission success.
+
+### The important engineering takeaway
+
+**Mode accepted ≠ landed ≠ disarmed ≠ disarm command acknowledged.** These are separate events. A reliable state machine preserves their order and does not infer touchdown from relative-home altitude or from one rangefinder sample.
+
+## 3. Abort-path architecture
+
+**Current bug:** The uploaded main script has a `POSITION_ALIGN` command success value and a new X/Y guard, but no `else` action on either failure. A subsequent iteration triggers the `position_attempted` exception. The orientation helper continues to set MISSION_END directly on failure, so no LAND request is sent. Top-level `finally` then waits for disarm without initiating recovery.
+
+**Proposed state contract:**
+
+```text
+SEARCHING -> POSITION_ALIGN
+POSITION_ALIGN -> ORIENTATION_ALIGN only if command + post-command X/Y authorized
+POSITION_ALIGN -> ABORT_LAND for current test when command/pose guard fails
+ORIENTATION_ALIGN -> PRECISION_DESCENT only if heading controller + fresh marker yaw authorized
+ORIENTATION_ALIGN -> ABORT_LAND otherwise
+PRECISION_DESCENT -> LAND request -> wait disarm -> MISSION_END
+ABORT_LAND -> LAND request -> wait disarm -> MISSION_END
+Any unexpected exception -> last-resort LAND attempt -> critical log if unavailable
+```
+
+Add only one enum member (`ABORT_LAND`) and use one shared helper for both landing paths. Retain existing `precision_landing()` and physical-counterpart structure. Remove the duplicated wait in `main()` once the landing operation owns the wait.
+
+### The important engineering takeaway
+
+**Every flight state must have a defined failure edge.** A terminal state should describe a confirmed result, not serve as an escape hatch from controller errors. A robust abort state preserves the distinction between completing the mission and recovering from an interrupted mission.
+
+## 4. The meaning of alignment success
+
+The reported integrated flight successfully validated position AUX activation/effective PWM and a vehicle-relative yaw command. However, the synthetic observation remained at x = 10.3 cm, y = 13.6 cm, yaw = −20° throughout. `PositionResult.INPUT_VERIFIED` is evidence of the RC command path, **not** lateral target convergence. `OrientationStatus.HEADING_VERIFIED` is evidence of vehicle-heading convergence, **not** marker-relative yaw convergence.
+
+**Layer 1:** Controller confirms execution and its domain-specific telemetry (RC PWM, vehicle heading).  
+**Layer 2:** SM evaluates a *new* valid marker observation after the command and verifies X/Y or yaw tolerance.  
+**Layer 3 (later):** Sustain alignment for a dwell/measurement window, detect stale measurements/target loss, and authorize next state.
+
+Use `POSITION_TOLERANCE_CM` and `YAW_TOLERANCE_DEG`. Current `POSITION_ALIGN` mistakenly compares X/Y with `ORIENTATION_TOLERANCE`, and does not transition when the guard fails. Synthetic X/Y = (10.3, 13.6) cm fails a ±5 cm per-axis test. To validate the full happy path, script a new synthetic observation satisfying tolerance, not a forced transition.
+
+### The important engineering takeaway
+
+**A controller reports what the vehicle or command channel did; the perception system reports what the target looks like now; the SM decides whether evidence warrants a transition.** None should silently impersonate another's authority.
+
+## 5. Command lifecycle and timestamp verification
+
+For every controller invocation, record a monotonic `command_started_at` and `command_completed_at`, plus the latest detector sequence before execution. Command-send time, confirmation time, and *post-command observation time* have different meanings.
+
+Timestamps immediately help to (a) distinguish actual telemetry received after a command from old cached readings; (b) measure mode-transition and control-response latency; (c) bound timeouts; (d) correlate log files; and (e) prevent treating a detector sample from before command completion as post-command validation.
+
+**Caution:** `time.monotonic()` on the Python host, ROS simulated `/clock`, Gazebo sensor stamps, and MAVLink `time_boot_ms` are different clock domains. Do not compare their numeric values without an explicit clock conversion/mapping. Incrementing detector sequence numbers establish *new publication*, but a fixed synthetic source may repeat old world-state values; publication freshness alone is not physical state freshness.
+
+## 6. `try/finally` for temporary listeners and cleanup
+
+The position controller registers an `RC_CHANNELS` listener before sending an override and removes it in `finally`. A `return matched.wait(...)` calculates the value, then Python runs `finally` **before** returning it. The `finally` also runs if an exception occurs in the try body. This prevents stale listeners from accumulating across position-controller attempts.
+
+Example:
+
+```python
+vehicle.add_message_listener('RC_CHANNELS', listener)
+try:
+    vehicle.channels.overrides['7'] = 2000
+    return matched.wait(timeout=3)
+finally:
+    vehicle.remove_message_listener('RC_CHANNELS', listener)
+```
+
+### The important engineering takeaway
+
+**Cleanup is an invariant, not an afterthought.** `finally` protects callback and resource lifecycles under normal return and exceptions. It does *not* guarantee that a subsequent landing command reaches the autopilot or that a broken connection can be recovered; that must be handled as a separate operational failure.
+
+## 7. Reading the actual ArduPilot C++ source matters
+
+Inspection of ArduPilot's `RC_Channel::do_aux_function_rc_override_enable()` (function 46) and `RC_Channels::set_gcs_overrides_enabled(false)` showed that disabling RC overrides actively **clears existing override state**. It is not just a prohibition on future MAVLink override packets. This matters because clearing RC3 = 1500 while LOITER is active can restore an underlying low RC3 and induce descent.
+
+The physical override-enable AUX channel also ignores an injected override for that same channel, protecting the switch's authority from the same RC_OVERRIDE path. This is a useful implementation-level safety property, but not a universal security boundary.
+
+### The important engineering takeaway
+
+**Public API labels describe intentions; source code defines the actual state transition.** A function labeled "disable overrides" clears existing commands in ArduPilot, so the autopilot's flight mode and fallback stick positions must be safe *before* that operation.
+
+## 8. Reproduced LOITER throttle handoff hazard
+
+In Test A (`RC_OVERRIDE_TIME = 3`), effective RC3/RC7 dropped from (1500, 2000) to (1000, 1000) around 3.10–3.38 seconds. The observed height moved from approximately 3.96 to 2.04 m before GUIDED recovered. In Test B (`RC_OVERRIDE_TIME = -1`), RC PWM remained at requested levels across 16 sampled observations and ending height was ~4.03 m. Stage 3 `RCI2.OMask` remains unverified.
+
+**Decision:** Do not adopt an unlimited override timeout as a physical safety solution. It isolates the immediate timeout failure in SITL but increases stale-override persistence if the companion fails. The physical solution needs a bounded refresh/keepalive policy, handoff verification, explicit release, fallback handling, and tested operator/failsafe policy.
+
+### The important engineering takeaway
+
+**This was a reproduced control-handoff hazard, not merely a failed timeout test.** The simulator revealed a mission-relevant failure mechanism already observed in physical flight. A passing input-verification test should be paired with tests for what happens if those inputs disappear during LOITER.
+
+## 9. What belongs in the SM result versus logs?
+
+The SM generally needs: `success/status`, failure classification, and enough command timing to select recovery and post-command perception. It does **not** need all 17 RC samples, the diagnostic baseline fields, exact MAVLink status text, or heading-history details to choose a transition. Keep full evidence in structured logs or optional controller-specific diagnostic records.
+
+Do not unify status enums by discarding meaning. A generic `AlignmentResult(status, reason, completed_at)` can coexist with optional `PositionEvidence` and `OrientationEvidence`. Preserve compatibility Boolean facades during staged migration, then change call sites gradually.
+
+## 10. State ownership and simulated sensors
+
+`PLState` and `get_PLState/set_PLState` are currently in `sitl_arucoDetector.py`, while transition decisions live in `sitl_testThreadPL.py`. This reversal of ownership couples the perception source to mission policy. Migrate it in small commits: introduce SM-owned state, change callers, replace detector `MISSION_END` freeze check with `freeze_stats()`, then retire detector state helpers. Keep the physical detector's camera/rangefinder/MAVLink functionality intact until independent physical regression testing.
+
+When sensors are introduced, let Gazebo produce images/ranges through Gazebo Transport, bridge them into ROS 2 (`sensor_msgs/Image` and suitable range message), and let a perception adapter deliver the same `ArucoObservation` semantics to the mission. A perception node should own OpenCV; the SM should not need to know whether frames came from Gazebo or the real downward-facing camera.
+
+## Next milestones / acceptance criteria
+
+1. **Safety and recovery (immediate):** fix constructor mismatch and freeze semantics; `ABORT_LAND`, bounded LAND-to-disarm, exception recovery. Test success + position failure + yaw failure + mode timeout; all must request LAND or explicitly report unrecoverable loss of control.
+2. **Controller standardization:** shared alignment status/result and minimal SM interface; separate diagnostic evidence and monotonic command timing. Preserve domain-specific verification.
+3. **SITL lidar integration:** bridge simulated range sensor, validate height reference and touchdown confidence separately from ArduPilot disarm; avoid forced disarm from range alone.
+4. **Camera/ArUco digital twin:** Gazebo ArUco world, image bridge, CameraInfo/optical frame, OpenCV perception node and observation topic; then real post-command marker convergence.
+5. **Physical migration:** transfer approved PORT items incrementally; never equate passing SITL with flight safety.
+
+**Checkpoint classification:** Command-level SITL integration previously passed; new freeze policy and abort-path refactor reviewed and pending integration; sensor-driven target convergence and physical flight acceptance remain deferred.
+
