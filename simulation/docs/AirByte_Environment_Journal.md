@@ -27,7 +27,7 @@ This decision is **about risk and development velocity**, not a claim that all D
 9. **Prior baseline:** DDS tests had passed in the original `ardu_ws` with isolated system-compatible Python packages (15 DDS tests reported passed previously). New `ardu_gz_ws` DDS test result remains **pending** after applying the workaround.
 10. **File layout concepts:** `/usr/lib/python3/dist-packages` is Debian/Ubuntu-managed distribution packages; `/usr/local/lib/python3.10/dist-packages` is the local-system administrator default; `~/.local/lib/python3.10/site-packages` is hidden per-user Python packages. Both `dist-packages` and `site-packages` can be searched by the same base interpreter. `/usr/share/numpy3/versions` is package-maintainer metadata for `dh_numpy3`, not an installation of hypothetical NumPy 3.
 
-#### Important reasoning / resolved misconceptions
+### Engineering lesson 1
 
 - Distinct **installation directories** do not imply distinct **runtime import environments**. ROS packages need not be installed to `~/.local` in order to import dependencies from it; this happened in the DDS collection failure. Removing NumPy from user-site should not directly erase files under `/opt/ros/humble` or `~/airbyte/ardu_gz_ws/install`, but it changes imports and may violate other Python packages' requirements.
 - A directory under `~/.local` generally indicates an installation performed by pip or another user-level installer, either explicitly or as a transitive dependency. It does not establish which command or application caused it.
@@ -103,7 +103,9 @@ We have evidence of a common integration problem, but not yet enough to name its
 | Corrected DDS integration test         | Pending                                         |
 | Software modifications required so far | None                                            |
 
-The key engineering lesson is that **an environment workaround must preserve the entire application's dependency graph, not just the package that originally failed**.
+### Engineering lesson 2
+
+an environment workaround must preserve the entire application's dependency graph, not just the package that originally failed.
 
 `PYTHONNOUSERSITE=1` solved one problem but created another because it affected more than NumPy.
 
@@ -129,7 +131,8 @@ The next meaningful milestone is getting that single UDP battery-message test to
 
 That's the progress we need before returning to Gazebo Harmonic. 🔧
 
-**The important engineering takeaway**
+### Engineering lesson 3
+
 Executable discovery and Python module discovery are separate operations.
 
 Finding an executable does not guarantee that the Python interpreter executing it can find that executable's dependencies.
@@ -323,8 +326,6 @@ I can now mark the standalone ROS 2 SITL milestone complete. Live /ap discovery,
 
 ### **Gazebo repository import: Successful ✅**
 
-#### **Updated engineering checkpoint 1**
-
 | Milestone                                      | Status                         |
 | ---------------------------------------------- | ------------------------------ |
 | Standalone ArduPilot SITL + ROS 2              | Completed                      |
@@ -399,8 +400,6 @@ After those checks, I can move to `rosdep` and the build without another detour 
 | ROS 2 / Gazebo dependencies     | Pending validation                 |
 | Build `ardupilot_gz_bringup`    | Upcoming                           |
 | Launch Gazebo with ArduPilot    | Upcoming                           |
-
-#### **Engineering checkpoint**
 
 Our environment audit now establishes that the existing Gazebo installation is reusable. We do not need to add a duplicate OSRF repository, install Harmonic again, or remove the older Ignition libraries.
 
@@ -514,8 +513,6 @@ At this point, the package manager has given us a clean installation plan. We ca
 
 #### **Your Gazebo Harmonic dependencies are correct ✅**
 
-### **Updated engineering checkpoint 2**
-
 | Milestone                             | Status           |
 | ------------------------------------- | ---------------- |
 | Gazebo Harmonic libraries             | Verified         |
@@ -539,8 +536,6 @@ Even my own colcon list output independently confirmed this. This is a legitimat
 We should use the package name that actually exists in your workspace.
 
 ### **Gazebo Harmonic build: build succeeded ✅**
-
-#### **Engineering assessment and recommendation**
 
 | Finding                                            | Severity                 | Action                           |
 | -------------------------------------------------- | ------------------------ | -------------------------------- |
@@ -624,7 +619,9 @@ My recommendation is to **leave the SDFormat source unchanged**, complete the fi
 
 Once we inspect the fixture, we'll be able to distinguish a stale test expectation from a parser-version compatibility problem with substantially greater confidence.
 
-And there's a useful engineering lesson here: a successful compilation proves that code can be built, static checks identify certain quality problems, unit tests verify individual behaviors, and integration tests verify components working together. We need all of those perspectives before declaring the ArduPilot/Gazebo environment operational. 🚁
+### Engineering lesson 4
+
+a successful compilation proves that code can be built, static checks identify certain quality problems, unit tests verify individual behaviors, and integration tests verify components working together. We need all of those perspectives before declaring the ArduPilot/Gazebo environment operational. 🚁
 
 ### **Gazebo test results: Two distinct issues identified 🔍**
 
@@ -1119,7 +1116,9 @@ timeout 10s ros2 topic echo /tf --once
 | Proposed correction                           | Prepend missing parent directory |
 | Validation of correction                      | Pending                          |
 
-**Engineering lesson:** A populated environment variable does not guarantee that its paths are suitable for the resource URIs being resolved.
+### Engineering lesson 5
+
+A populated environment variable does not guarantee that its paths are suitable for the resource URIs being resolved.
 
 This is particularly important in ROS 2 and Gazebo because multiple mechanisms coexist: the ROS package index, `package://` URIs, `model://` URIs, and Gazebo's resource search paths.
 
@@ -1160,7 +1159,7 @@ Before issuing takeoff commands, we'll verify that ArduCopter has initialized pr
 
 One final engineering distinction matters here: **model spawning is now validated, but full flight-control integration is not yet validated.** The first successful arm, takeoff, hover, and landing will establish that next level of functionality.
 
-For AirByte, that's the point where this environment becomes a genuinely useful flight-control development platform rather than a very elaborate way to display a quadcopter on a runway. 🚁
+For AirByte, that's the point where this environment becomes a genuinely useful flight-control development platform rather than a very elaborate way to display a quadcopter on a runway.
 
 ### **🚁 AirByte SITL: GPU performance, memory, and readiness for our first takeoff**
 
@@ -2058,9 +2057,11 @@ No claim of physical positioning accuracy or precision-landing performance is ma
 
 ## Journal checkpoint: December 12, 2026
 
-### **Milestone: Synthetic ArUco observations and SITL state-machine transitions operational**
+### **Milestone: Synthetic Perception and SITL State Machine Integration 🚁**
 
-**Objective:** Reproduce the physical AirByte precision-landing application's threaded detector/main-thread interaction in the ROS 2 Humble + Gazebo Harmonic + ArduPilot SITL environment. Replace camera-derived pose estimates with deterministic observations while retaining recognizable `PLState` states, detector helpers, and controller interfaces.
+**Objective:** Develop and validate a threaded synthetic perception pipeline that reproduces the fundamental behavior of the physical AirByte precision-landing application while operating within ROS 2 Humble, Gazebo Harmonic, and ArduPilot SITL.
+
+The implementation retains the physical application's state-machine structure and familiar controller interfaces while replacing camera-based perception with deterministic synthetic observations.
 
 #### Confirmed evidence and observations
 
@@ -2070,61 +2071,7 @@ No claim of physical positioning accuracy or precision-landing performance is ma
 4. **User-reported integration improvement:** After selectively incorporating the state-machine updates, the user confirmed that the current state transitions work. **A new complete terminal trace for that particular integrated build was not supplied**, so this checkpoint does not independently certify every transition, yaw outcome, LAND confirmation, or final disarm for that build. The December 8 separate yaw smoke test remains the recorded command-to-motion measurement.
 5. **Current test scope is intentionally narrower than the production PL mission.** The synthetic experiment may proceed from `SEARCHING` directly to `ORIENTATION_ALIGN`, bypassing `POSITION_ALIGN` because X/Y errors are scripted as zero. `PRECISION_DESCENT` currently means ordinary LAND without target-guided descent; no `LANDING_TARGET` stream, camera, OpenCV detection, or rangefinder is required.
 
-#### Implementation and architectural decisions
-
-- **Preserve counterparts, not wholesale rewrites.** Keep the physical script's high-level `precision_landing()` layout, the `PLState` enum and `set_PLState()`/`get_PLState()` helpers, `_record_detection()`, detection-statistics subscriptions, and detector startup/shutdown semantics where useful. Limit changes to dependencies and behavior necessary for SITL.
-- **Unified observation interface.** Retain `ArucoMarker`, `SyntheticObservation`, `ArucoObservation`, and `DetectionStats`. The detector's published observation holds marker identity, pose errors, sequence, timestamp, and a same-cycle statistics snapshot. Compatibility aliases allow older `x_error`/`y_error` access while explicitly identifying the units as centimeters.
-- **Thread coordination.** A `Condition` provides both mutual exclusion for the shared snapshot and notification to a waiting subscriber. `read_observation(after_sequence=n)` waits for a published sequence **greater than** `n`; this is a latest-value subscriber, not a FIFO guarantee. `stop()` sets the stop event and notifies waiting readers so they need not wait for their timeout. The consumer/main thread still owns mission transitions.
-- **One controller command per alignment attempt.** A blocking call to `align_orientation_detailed()` pauses the calling **main thread** while the separate detector worker continues publishing. The main loop must not issue a new yaw command on every iteration. The returned controller result is evidence for an SM decision, not direct evidence of marker-relative convergence.
-- **Landing and altitude distinction.** For initial SITL takeoff checks, `vehicle.location.global_relative_frame.alt` is an EKF-derived *relative-to-home* estimate; it is not downward ground range. Do not force-disarm simply because relative altitude is low. LAND should be requested explicitly, and mission completion should await an appropriate disarmed/landed indication. This is a preliminary SITL policy, not a replacement for the physical mission's rangefinder/landing verification.
-
-#### Current test-state model
-
-```mermaid
-flowchart TD
-    I[INACTIVE] --> S[SEARCHING]
-    S -->|Synthetic target available| O[ORIENTATION_ALIGN]
-    O -->|Yaw command and heading verified| D[PRECISION_DESCENT: LAND only]
-    D -->|ArduPilot reports disarmed| M[MISSION_END]
-    O -->|Failure| F[Safe landing / failure handling]
-    S -->|No valid target| S
-```
-
-**Important:** The diagram records the intended *initial synthetic SITL experiment*. The broader production specification still includes `POSITION_ALIGN`, `VERIFY_ALIGNMENT`, `VERIFY_LANDING`, `HOLD`, and other failure transitions. Those were not exercised by this minimal test.
-
-#### Testing scope and remaining evidence
-
-| Check | Status | Evidence boundary |
-| --- | --- | --- |
-| Editable DroneKit import and SITL UDP connection | Confirmed previously | Interpreter/package and successful telemetry tests |
-| +20° yaw command and simulated heading convergence | Confirmed December 8 | Heading error ~0.1093°; separate smoke-test log |
-| Threaded synthetic publisher and main-thread consumption | User-confirmed detector-only run | Synthetic input, not camera perception |
-| Corrected state progression | User reports working after selective integration | No new full integrated flight log attached |
-| `POSITION_ALIGN` / Precision Loiter AUX commands | Pending | Planned next controller milestone |
-| 150-sample / 90% reliability gate and target-loss recovery | Deferred for initial experiment | Not validated by four-sample or always-detected scenarios |
-| Marker-relative yaw re-observation after command | Deferred | Heading convergence alone is insufficient |
-| Real lidar, ArUco camera, and `LANDING_TARGET` guidance | Deferred | Perception-pipeline phase |
-
-#### Next milestone: Position-controller command-path validation
-
-1. Preserve the working SITL and orientation-controller baseline in Git before changing it further.
-2. Adapt the physical `positionController.py` with minimal changes to its public methods and control sequence; do not imply that mock X/Y errors produce actual Precision Loiter movement.
-3. Verify effective SITL configuration (`RC7_OPTION=39`, relevant channel calibration and `RC_OPTIONS`/`RC_OVERRIDE_TIME` policies) with an AirByte-owned parameter file where appropriate.
-4. Exercise LOITER mode confirmation, the required throttle-input safeguard, RC7 high activation, and override release. Compare live `RC_CHANNELS`/DroneKit readback with SITL DataFlash `RCIN.C7` and `RCI2.OMask` (RC7 bit = 64). Keep *AUX input verified* separate from *lateral target alignment verified*.
-5. Retain the backlog: post-command telemetry timestamps, observer freshness enforcement, command acknowledgement correlation, full recovery/HOLD policies, and the future migration of relevant SITL improvements back into the physical scripts.
-
-**Checkpoint classification:** Synthetic observation producer/consumer test passed; +20° SITL yaw motion independently recorded; selectively revised SM state transitions reported working; integrated end-to-end evidence and Precision Loiter command-path validation remain to be captured.
-
-
-## Journal checkpoint: December 12, 2026
-
-### **Milestone: Synthetic Perception and SITL State Machine Integration 🚁**
-
-**Objective:** Develop and validate a threaded synthetic perception pipeline that reproduces the fundamental behavior of the physical AirByte precision-landing application while operating within ROS 2 Humble, Gazebo Harmonic, and ArduPilot SITL.
-
-The implementation retains the physical application's state-machine structure and familiar controller interfaces while replacing camera-based perception with deterministic synthetic observations.
-
-#### Confirmed achievements
+##### TL;DR
 
 **1. First successful orientation-controller SITL flight**
 
@@ -2176,7 +2123,15 @@ The implementation preserves the original `PLState` enum, state getter/setter me
 
 A complete new terminal trace was not supplied, so individual results from the latest integrated flight remain to be documented separately.
 
-#### Architectural decisions
+#### Implementation and architectural decisions
+
+- **Preserve counterparts, not wholesale rewrites.** Keep the physical script's high-level `precision_landing()` layout, the `PLState` enum and `set_PLState()`/`get_PLState()` helpers, `_record_detection()`, detection-statistics subscriptions, and detector startup/shutdown semantics where useful. Limit changes to dependencies and behavior necessary for SITL.
+- **Unified observation interface.** Retain `ArucoMarker`, `SyntheticObservation`, `ArucoObservation`, and `DetectionStats`. The detector's published observation holds marker identity, pose errors, sequence, timestamp, and a same-cycle statistics snapshot. Compatibility aliases allow older `x_error`/`y_error` access while explicitly identifying the units as centimeters.
+- **Thread coordination.** A `Condition` provides both mutual exclusion for the shared snapshot and notification to a waiting subscriber. `read_observation(after_sequence=n)` waits for a published sequence **greater than** `n`; this is a latest-value subscriber, not a FIFO guarantee. `stop()` sets the stop event and notifies waiting readers so they need not wait for their timeout. The consumer/main thread still owns mission transitions.
+- **One controller command per alignment attempt.** A blocking call to `align_orientation_detailed()` pauses the calling **main thread** while the separate detector worker continues publishing. The main loop must not issue a new yaw command on every iteration. The returned controller result is evidence for an SM decision, not direct evidence of marker-relative convergence.
+- **Landing and altitude distinction.** For initial SITL takeoff checks, `vehicle.location.global_relative_frame.alt` is an EKF-derived *relative-to-home* estimate; it is not downward ground range. Do not force-disarm simply because relative altitude is low. LAND should be requested explicitly, and mission completion should await an appropriate disarmed/landed indication. This is a preliminary SITL policy, not a replacement for the physical mission's rangefinder/landing verification.
+
+##### TL;DR
 
 The synthetic detector will preserve the original application's observation-subscription philosophy while consolidating separately published pose estimates and detection statistics into one coherent observation structure.
 
@@ -2196,9 +2151,40 @@ This substitution is specific to the current simulation and must not be interpre
 
 The initial state-machine experiment also bypasses `POSITION_ALIGN`, and `PRECISION_DESCENT` currently executes an ordinary LAND operation without precision-landing target guidance.
 
-#### Next milestone: Position Controller
+#### Current test-state model
 
-Develop the SITL-compatible position controller while preserving the verified structure of its physical counterpart.
+```mermaid
+flowchart TD
+    I[INACTIVE] --> S[SEARCHING]
+    S -->|Synthetic target available| O[ORIENTATION_ALIGN]
+    O -->|Yaw command and heading verified| D[PRECISION_DESCENT: LAND only]
+    D -->|ArduPilot reports disarmed| M[MISSION_END]
+    O -->|Failure| F[Safe landing / failure handling]
+    S -->|No valid target| S
+```
+
+**Important:** The diagram records the intended *initial synthetic SITL experiment*. The broader production specification still includes `POSITION_ALIGN`, `VERIFY_ALIGNMENT`, `VERIFY_LANDING`, `HOLD`, and other failure transitions. Those were not exercised by this minimal test.
+
+#### Testing scope and remaining evidence
+
+| Check | Status | Evidence boundary |
+| --- | --- | --- |
+| Editable DroneKit import and SITL UDP connection | Confirmed previously | Interpreter/package and successful telemetry tests |
+| +20° yaw command and simulated heading convergence | Confirmed December 8 | Heading error ~0.1093°; separate smoke-test log |
+| Threaded synthetic publisher and main-thread consumption | User-confirmed detector-only run | Synthetic input, not camera perception |
+| Corrected state progression | User reports working after selective integration | No new full integrated flight log attached |
+| `POSITION_ALIGN` / Precision Loiter AUX commands | Pending | Planned next controller milestone |
+| 150-sample / 90% reliability gate and target-loss recovery | Deferred for initial experiment | Not validated by four-sample or always-detected scenarios |
+| Marker-relative yaw re-observation after command | Deferred | Heading convergence alone is insufficient |
+| Real lidar, ArUco camera, and `LANDING_TARGET` guidance | Deferred | Perception-pipeline phase |
+
+#### Next milestone: Position-controller command-path validation
+
+1. Preserve the working SITL and orientation-controller baseline in Git before changing it further.
+2. Adapt the physical `positionController.py` with minimal changes to its public methods and control sequence; do not imply that mock X/Y errors produce actual Precision Loiter movement.
+3. Verify effective SITL configuration (`RC7_OPTION=39`, relevant channel calibration and `RC_OPTIONS`/`RC_OVERRIDE_TIME` policies) with an AirByte-owned parameter file where appropriate.
+4. Exercise LOITER mode confirmation, the required throttle-input safeguard, RC7 high activation, and override release. Compare live `RC_CHANNELS`/DroneKit readback with SITL DataFlash `RCIN.C7` and `RCI2.OMask` (RC7 bit = 64). Keep *AUX input verified* separate from *lateral target alignment verified*.
+5. Retain the backlog: post-command telemetry timestamps, observer freshness enforcement, command acknowledgement correlation, full recovery/HOLD policies, and the future migration of relevant SITL improvements back into the physical scripts.
 
 The first experiment will validate command execution rather than lateral vehicle movement.
 
@@ -2213,12 +2199,10 @@ Required verification includes:
 
 The command-verification lifecycle, observation freshness enforcement, and complete perception integration remain scheduled for later development.
 
-**Checkpoint classification:** Synthetic detector operational; orientation-controller SITL flight validated; state transitions reported working after selective integration; position-controller implementation is the next milestone.
+**Checkpoint classification:** Synthetic observation producer/consumer test passed; +20° SITL yaw motion independently recorded; selectively revised SM state transitions reported working; integrated end-to-end evidence and Precision Loiter command-path validation remain to be captured.
 
-
-
-# AirByte Robotics 🚁 Development Environment Journal
 ## Journal checkpoint: December 23, 2026
+
 ### **Milestone: Integrated SITL Command Path Validated; Landing and State-Machine Safety Refactor Defined**
 
 **Environment:** WSL2 Ubuntu 22.04, ROS 2 Humble, Gazebo Harmonic, ArduPilot SITL ArduCopter 4.8.0-dev, Python and AirByte DroneKit `modernizeMaster`.
@@ -2264,19 +2248,15 @@ Reviewed `sitl_testThreadPL(8).py`, `sitl_arucoDetector(8).py`, `sitl_positionCo
 
 **Flight safety:** Earlier observed `COMPONENT_ARM_DISARM: FAILED` was consistent with a prematurely issued explicit disarm from a relative-height threshold, but the precise source of eventual disarm was not established. Current recommendation is to avoid manual disarm from altitude or a single range sample and instead await ArduPilot-reported disarming after normal LAND.
 
-### The important engineering takeaway
+### Controller testing status
 
-**A completed controller command is not completed target alignment.** Position-controller success means effective RC input was verified. Orientation-controller success means a vehicle heading target was verified. The synthetic observation was still (x=10.3 cm, y=13.6 cm, yaw=−20°), so perception-level alignment remained unverified. Future state changes require a successful controller outcome *and* a fresh observation satisfying target-specific tolerances.
+Position-controller success means effective RC input was verified. Orientation-controller success means a vehicle heading target was verified. The synthetic observation was still (x=10.3 cm, y=13.6 cm, yaw=−20°), so perception-level alignment remained unverified. Future state changes require a 2-layer authorization policy: a successful controller outcome *and* a fresh observation satisfying target-specific tolerances.
 
-### The important engineering takeaway
+A confirmed mode request is not a confirmed landing. E.g., LAND accepted by ArduPilot, low altitude above home, touchdown confidence, and disarmed state are different observations. Keep explicit timeouts and escalation paths; no forced disarm based only on range.
 
-**A confirmed mode request is not a confirmed landing.** LAND accepted by ArduPilot, low altitude above home, touchdown confidence, and disarmed state are different observations. Keep explicit timeouts and escalation paths; no forced disarm based only on range.
+SITL made the RC3 throttle handoff hazard reproducible. I.e., the original field symptom was reproduced in Test A with three-second override expiration. Test B avoided that particular failure within the five-second interval, but unlimited stale overrides are a separate hazard. This is evidence for the need for a controlled finite-timeout/keepalive and failure-recovery design, not a reason to permanently disable timeouts on the physical aircraft.
 
-### The important engineering takeaway
-
-**SITL made the RC3 throttle handoff hazard reproducible.** The original field symptom was reproduced in Test A with three-second override expiration. Test B avoided that particular failure within the five-second interval, but unlimited stale overrides are a separate hazard. This is evidence for the need for a controlled finite-timeout/keepalive and failure-recovery design, not a reason to permanently disable timeouts on the physical aircraft.
-
-### The important engineering takeaway
+### Engineering lesson 6
 
 **Source reading resolves ambiguous APIs.** Inspection of ArduPilot C++ showed that auxiliary function 46 can disable MAVLink RC overrides by actively clearing them. The Python `try/finally` pattern in the controller ensures temporary `RC_CHANNELS` listeners are removed whether `wait()` returns normally or an exception occurs.
 

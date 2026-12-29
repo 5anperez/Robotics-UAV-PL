@@ -192,6 +192,20 @@ def print_observation(observation: ArucoObservation) -> None:
 
 
 
+def land_and_wait(vehicle: Vehicle, mode_timeout: float, disarm_timeout: float) -> None:
+    """
+    Here, both independent limits are contained:
+
+    - mode_timeout_s=10: LAND flight-mode confirmation.
+    - disarm_timeout_s=90: ArduPilot-reported disarming after LAND.
+
+    Args:
+        vehicle (Vehicle): the SITL Copter
+    """
+    pass
+
+
+
 def precision_landing(vehicle: Vehicle | None) -> None:
     """
     • The precision landing state sequence is as follows: 
@@ -224,8 +238,8 @@ def precision_landing(vehicle: Vehicle | None) -> None:
     LANDED_HEIGHT = 0.5 # ∈ meters
 
     # Thresholds for the pose error
-    POSITION_TOLERANCE = 5
-    ORIENTATION_TOLERANCE = 5
+    POSITION_TOLERANCE_CM = 5
+    ORIENTATION_TOLERANCE_DEG = 5
 
     synthetic_marker_small = ArucoMarker(markerId=6, sizeCm=4.67)
     # synthetic_marker_big = ArucoMarker(markerId=27, sizeCm=40)
@@ -292,11 +306,33 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                     raise RuntimeError("POSITION_ALIGN test must not repeat")
                 position_attempted = True
                 
-                # Execute a 2-layer state-transition authorization policy  
+                # Execute the 1st layer ∈ a 2-layer state-transition authorization policy  
                 command_verified = align_position(vehicle=vehicle, detector=detector, x_in=x, y_in=y)
+                
+                # Create the synthetic input scenario after position align to sim the align
+                sObservation_afterP = SyntheticObservation(
+                    detected=True,
+                    marker_id=synthetic_marker_small.markerId,
+                    x_error_cm=0.3,
+                    y_error_cm=4.6,
+                    yaw_error=-22.0, # simulate a slight change in yaw after alignment
+                    sequence=last_seq,
+                    timestamp=monotonic(),
+                )
+                
+                # Update the current synthetic scenario
+                detector._update_inputs(current_marker=synthetic_marker_small, inputs=sObservation_afterP)
+                
+                # Get a fresh observation
+                observation_f = detector.read_observation(after_sequence=last_seq, timeout_s=3.0)
+                # print_observation(observation_f)
+                last_seq = observation_f.sequence
+                x_f, y_f = observation_f.x_error, observation_f.y_error
+                
+                # Execute the 2nd layer ∈ a 2-layer state-transition authorization policy 
                 position_verified = (
-                    abs(observation.x_error) <= ORIENTATION_TOLERANCE and
-                    abs(observation.y_error) <= ORIENTATION_TOLERANCE
+                    abs(x_f) <= POSITION_TOLERANCE_CM and
+                    abs(y_f) <= POSITION_TOLERANCE_CM
                 )
                 if command_verified and position_verified:
                     detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
@@ -305,21 +341,51 @@ def precision_landing(vehicle: Vehicle | None) -> None:
 
             # STATE 3: Orientation alignment
             if detector.get_PLState() == PLState.ORIENTATION_ALIGN:
-                align_orientation(vehicle=vehicle, detector=detector, yaw_in=yaw)
+                command_verified = align_orientation(vehicle=vehicle, detector=detector, yaw_in=yaw)
+                
+                # Create the synthetic input scenario after orient align
+                sObservation_afterO = SyntheticObservation(
+                    detected=True,
+                    marker_id=synthetic_marker_small.markerId,
+                    x_error_cm=0.4,
+                    y_error_cm=4.7,
+                    yaw_error=2.7,    # sim a slightly drifting yaw
+                    sequence=last_seq,
+                    timestamp=monotonic(),
+                )
+                detector._update_inputs(current_marker=synthetic_marker_small, inputs=sObservation_afterO)
+                
+                # Get a fresh observation
+                observation_f = detector.read_observation(after_sequence=last_seq, timeout_s=3.0)
+                # print_observation(observation_f)
+                last_seq = observation_f.sequence
+                yaw_f = observation_f.yaw_error
+                
+                # Execute the 2nd layer ∈ a 2-layer state-transition authorization policy 
+                position_verified = (abs(yaw_f) <= ORIENTATION_TOLERANCE_DEG)
+                if command_verified and position_verified:
+                    detector.set_PLState(new_state=PLState.PRECISION_DESCENT)
                 sleep(15)
                 continue
 
             # State 4: PL (no precision yet, just land)
             if detector.get_PLState() == PLState.PRECISION_DESCENT:
-                print('Requesting LAND; monitor simulator until disarmed')
+                print('\nRequesting LAND; monitor simulator until disarmed')
                 vehicle.wait_for_mode(mode=LAND_FM, timeout=10)
+                print("\nLanding...")
                 
-                # NOTE THAT ONCE WE ADD THE LIDAR, THEN THIS STS WILL GO WITHIN END_MISSION() OG VERSION!
-                detector.set_PLState(new_state=PLState.MISSION_END)
+                # To simulate the lidar value and trigger
+                # NOTE: SHOULD THIS BE ABSOLUTE, SINCE NED DENOTES ALT CLIMB AS -Z, E.G., IF ALT=10, THEN NED.DOWN=-10?
+                if vehicle.location.local_frame.down <= LANDED_HEIGHT:
+                    # NOTE: IS IT POSSIBLE TO SEND A NOTIFY FROM HERE SO THAT READ_OBSERVATION DOESNT TIMEOUT? 
+                    detector.set_PLState(new_state=PLState.MISSION_END)
+                    
+                # NOTE THAT INSTEAD OF THE ABOVE POLICY, THIS WILL IDEALLY BE ALSO AN ABORT_LAND STATE W/ A land_and_wait() METHOD FOLLWED BY THE STATE TRANSITION LIKE BELOW!
+                # land_and_wait(vehicle, mode_timeout_s=10, disarm_timeout_s=90)
+                # set_state(PLState.MISSION_END)  # only AFTER disarm was observed
                 continue
 
             if detector.get_PLState() == PLState.MISSION_END:
-                print("\nLanding...")
                 # NOTE THAT I ADDED THIS TO DAMPEN THE EXCESSIVE TERMINAL PRINTS!
                 # NOTE ALSO THAT OUR OG BEHAVIOR WAS DETECT.STOP->VEHICLE.DISARM, BUT NOW IT IS VEHICLE.DISARM->DETECT.STOP
                 vehicle.wait_for(
@@ -341,6 +407,8 @@ def align_position(
     vehicle: Vehicle, detector: SITLArucoDetector, x_in: float, y_in: float
 ) -> bool:
     """
+    Align the drone's position via x/y velocity command
+    
     ---
     The confidence/reliability gate:
     ```m
@@ -373,10 +441,8 @@ def align_position(
     # Log/print the outcome
     if successful:
         print("\nUAV position alignment verified!\n")
-        # detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
     else:
         print("Alignment failed. Check log...")
-        # detector.set_PLState(new_state=PLState.MISSION_END)
 
     return successful
 # align_position()
@@ -385,12 +451,34 @@ def align_position(
 
 def align_orientation(
     vehicle: Vehicle, detector: SITLArucoDetector, yaw_in: float
-) -> None:
+) -> bool:
     """
-    Align the drone's orientation via yaw movement command
+    Align the drone's orientation via yaw rotate command
     
-    TODO:
-    - WHAT INFO DOES THE SM NEED FROM THE DETAILS?
+    ---
+    The confidence/reliability gate:
+    ```m
+    POSITION_ALIGN
+        │
+        │ last 20 scored observations exist
+        │ AND
+        │ at least 18 were successful
+        │
+        ▼
+    ORIENTATION_ALIGN
+    ```
+    ---
+    The mechanics:
+    ```m
+    set state = `ORIENTATION_ALIGN`
+            ↓
+    ArucoDetector emits `DO_YAW` 
+            +
+    `set_local_ned_yaw()`
+            ↓
+    ArduPilot uses the target direction and degrees to rotate itself
+    ```
+    ---
     """
     # Enable GUIDED flight mode, then send a MAVLink yaw command to align heading
     print("\nAligning orientation now...\n")
@@ -401,13 +489,10 @@ def align_orientation(
 
     if successful:
         print("\nUAV heading alignment verified!\n")
-        detector.set_PLState(new_state=PLState.PRECISION_DESCENT)
     else:
         print("Alignment failed. Check log...")
-        detector.set_PLState(new_state=PLState.MISSION_END)
 
-    # analyze the success rate
-    return None
+    return successful
 # align_orientation()
 
 
@@ -528,12 +613,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                 print('Altitude reached!\nBeginning test now...')
                 precision_landing(vehicle=vehicle)
+                
+                # NOTE: All predictable status failures should transition to `ABORT_LAND`. Unexpected Python exceptions need a last-resort landing attempt in the outer mission owner
+                
+            except Exception:
+                logger.exception("Mission exception; requesting SITL recovery LAND")
+                if vehicle is not None and vehicle.armed:
+                    try:
+                        land_and_wait(vehicle) # IMPLEMENT THIS!!!
+                    except Exception:
+                        logger.exception("CRITICAL: LAND recovery failed; operator intervention required")
+                raise
 
-            finally:
-                # Only after this program has started commanding flight; never force-disarm aloft.
-                vehicle.wait_for(
-                    condition=lambda: not vehicle.armed, timeout=90, errmsg="LAND did not conclude in disarm!"
-                )
+            # NOTE THAT THIS IS AN UNBOUNDED BLOCK THAT DOESNT ATTEMPT A RECOVERY, SO NOT NEEDED!!
+            # finally:
+            #     # Only after this program has started commanding flight; never force-disarm aloft.
+            #     vehicle.wait_for(
+            #         condition=lambda: not vehicle.armed, timeout=90, errmsg="LAND did not conclude in disarm!"
+            #     )
 
     # Mission-specific exception handling.
     except KeyboardInterrupt:

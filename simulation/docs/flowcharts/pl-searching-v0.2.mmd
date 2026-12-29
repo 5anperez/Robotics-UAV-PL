@@ -1,0 +1,13 @@
+flowchart TD
+    A([Enter SEARCHING]) --> B[Receive new target observations]
+    B --> C{Correct marker and usable pose?}
+    C -->|No| D[Record miss; remain SEARCHING]
+    D --> B
+    C -->|Yes| E[Update detector reliability window]
+    E --> F{Sufficient samples and success rate?}
+    F -->|No| B
+    F -->|Yes| G{Observation recent and consistent?}
+    G -->|No| B
+    G -->|Yes| H([POSITION_ALIGN])
+    B --> I{Operator abort?}
+    I -->|Yes| J([ABORT])

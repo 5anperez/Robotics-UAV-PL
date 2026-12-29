@@ -1,0 +1,10 @@
+flowchart TD
+    A([Enter INACTIVE]) --> B[No autonomous flight-control actions]
+    B --> C{Mission authorized?}
+    C -->|No| B
+    C -->|Yes| D[Initialize controller and observation session]
+    D --> E{Preflight and operating context valid?}
+    E -->|No| F[Reject start / remain INACTIVE]
+    F --> B
+    E -->|Yes| G([SEARCHING])
+    C -->|Operator abort| H([ABORT])

@@ -81,6 +81,7 @@ Not every simulation modification should be transferred to the physical aircraft
 **Classification:** PORT
 
 **Affected components:**
+
 - `arucoDetector.py`
 - `testThreadPL.py`
 - `sitl_arucoDetector.py`
@@ -292,11 +293,10 @@ The next refactor checkpoint will document the SITL position controller, includi
 
 Do not assign final migration-register IDs until these are reconciled against the user's canonical record to avoid duplicate identifiers.
 
-## Refactor checkpoint: December xx, 20yy
+**NOTE THAT THEY HAVE NOW BEEN ROCONCILED SO GO AHEAD AND STANDARDIZE THEM! THEY SHOULD MAP TO IDS R-020–R-027**
 
-
-# AirByte Robotics 🚁 Migration & Refactor Record
 ## Refactor checkpoint: December 23, 2026
+
 ### Milestone: Command-level integration to reliable state-machine ownership
 
 **Scope:** Physical↔SITL counterpart migration planning; synthetic detector freeze semantics; landing and abort policy; post-command perception verification; controller-result standardization; later ROS 2 sensor adapters.
@@ -308,7 +308,7 @@ Do not assign final migration-register IDs until these are reconciled against th
 The register below proposes IDs starting at `R-028` after prior draft entries `R-020`–`R-027`. **Reconcile against the master register before merging** to avoid reusing IDs.
 
 | ID | Modification / discovery | Classification | Evidence or status | Physical-mission treatment |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | R-028 | Single detection-statistics writer via `_record_detection()` | PORT | Two new variants inspected; alternate favored | Preserve OpenCV source; unify counting and publication with shared timestamp |
 | R-029 | Separate statistics freeze from observation availability | PORT | Current variant can cause `read_observation()` timeout; reproduced locally | Add detector-local `freeze_stats()` independent of mission enum |
 | R-030 | Correct SITL detector constructor after removal of unused `vehicle` | SITL-ONLY | `vehicle=` now raises `TypeError`; reproduced locally | Physical detector may still require vehicle for rangefinder/LANDING_TARGET; do not mechanically port |
@@ -354,7 +354,7 @@ The prior implementation called `vehicle.disarm(wait=True)` when LAND mode and r
 
 ## 3. Abort-path architecture
 
-**Current bug:** The uploaded main script has a `POSITION_ALIGN` command success value and a new X/Y guard, but no `else` action on either failure. A subsequent iteration triggers the `position_attempted` exception. The orientation helper continues to set MISSION_END directly on failure, so no LAND request is sent. Top-level `finally` then waits for disarm without initiating recovery.
+**Current bug:** The main script has a `POSITION_ALIGN` command success value and a new X/Y guard, but no `else` action on either failure. A subsequent iteration triggers the `position_attempted` exception. The orientation helper continues to set MISSION_END directly on failure, so no LAND request is sent. Top-level `finally` then waits for disarm without initiating recovery.
 
 **Proposed state contract:**
 

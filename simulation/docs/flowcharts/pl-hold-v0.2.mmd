@@ -1,0 +1,10 @@
+flowchart TD
+    A([Enter HOLD]) --> B[Do not advance autonomous mission]
+    B --> C[Apply defined safe hover / fallback policy]
+    C --> D{Operator takeover?}
+    D -->|Yes| E([ABORT / MANUAL])
+    D -->|No| F{Reacquisition allowed and observations fresh?}
+    F -->|Yes| G([SEARCHING])
+    F -->|No| H{Recovery timeout?}
+    H -->|Yes| E
+    H -->|No| F
