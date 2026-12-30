@@ -305,10 +305,10 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                 if position_attempted:
                     raise RuntimeError("POSITION_ALIGN test must not repeat")
                 position_attempted = True
-                
+
                 # Execute the 1st layer ∈ a 2-layer state-transition authorization policy  
                 command_verified = align_position(vehicle=vehicle, detector=detector, x_in=x, y_in=y)
-                
+
                 # Create the synthetic input scenario after position align to sim the align
                 sObservation_afterP = SyntheticObservation(
                     detected=True,
@@ -319,7 +319,7 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                     sequence=last_seq,
                     timestamp=monotonic(),
                 )
-                
+
                 # Update the current synthetic scenario
                 detector._update_inputs(current_marker=synthetic_marker_small, inputs=sObservation_afterP)
                 
@@ -329,20 +329,23 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                 last_seq = observation_f.sequence
                 x_f, y_f = observation_f.x_error, observation_f.y_error
                 
-                # Execute the 2nd layer ∈ a 2-layer state-transition authorization policy 
+                # Execute the 2nd layer ∈ a 2-layer state-transition authorization policy
                 position_verified = (
                     abs(x_f) <= POSITION_TOLERANCE_CM and
                     abs(y_f) <= POSITION_TOLERANCE_CM
                 )
                 if command_verified and position_verified:
                     detector.set_PLState(new_state=PLState.ORIENTATION_ALIGN)
+                else:
+                    detector.set_PLState(new_state=PLState.ABORT_LAND)
+
                 sleep(15)
                 continue
 
             # STATE 3: Orientation alignment
             if detector.get_PLState() == PLState.ORIENTATION_ALIGN:
                 command_verified = align_orientation(vehicle=vehicle, detector=detector, yaw_in=yaw)
-                
+
                 # Create the synthetic input scenario after orient align
                 sObservation_afterO = SyntheticObservation(
                     detected=True,
@@ -354,17 +357,20 @@ def precision_landing(vehicle: Vehicle | None) -> None:
                     timestamp=monotonic(),
                 )
                 detector._update_inputs(current_marker=synthetic_marker_small, inputs=sObservation_afterO)
-                
+
                 # Get a fresh observation
                 observation_f = detector.read_observation(after_sequence=last_seq, timeout_s=3.0)
                 # print_observation(observation_f)
                 last_seq = observation_f.sequence
                 yaw_f = observation_f.yaw_error
-                
-                # Execute the 2nd layer ∈ a 2-layer state-transition authorization policy 
+
+                # Execute the 2nd layer ∈ a 2-layer state-transition authorization policy
                 position_verified = (abs(yaw_f) <= ORIENTATION_TOLERANCE_DEG)
                 if command_verified and position_verified:
                     detector.set_PLState(new_state=PLState.PRECISION_DESCENT)
+                else:
+                    detector.set_PLState(new_state=PLState.ABORT_LAND)
+
                 sleep(15)
                 continue
 

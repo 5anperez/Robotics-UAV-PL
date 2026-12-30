@@ -299,7 +299,7 @@ Do not assign final migration-register IDs until these are reconciled against th
 
 ### Milestone: Command-level integration to reliable state-machine ownership
 
-**Scope:** Physical↔SITL counterpart migration planning; synthetic detector freeze semantics; landing and abort policy; post-command perception verification; controller-result standardization; later ROS 2 sensor adapters.
+**Scope:** Physical⇔SITL counterpart migration planning; synthetic detector freeze semantics; landing and abort policy; post-command perception verification; controller-result standardization; later ROS 2 sensor adapters.
 
 **Source artifacts reviewed:** `sitl_arucoDetector(8).py`, `sitl_testThreadPL(8).py`, `sitl_positionController(1).py`, `sitl_orientationController(1).py`. The new source versions are **not yet verified in a new Gazebo flight**; findings below are from code inspection and isolated detector/helper tests. The previous integrated SITL flight was reported successful at the command level.
 

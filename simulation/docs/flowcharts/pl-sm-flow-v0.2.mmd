@@ -1,0 +1,15 @@
+
+flowchart TD
+    A["SEARCHING"] --> B["POSITION_ALIGN"]
+    B --> C{"Command and fresh X/Y verified?"}
+    C -->|Yes| D["ORIENTATION_ALIGN"]
+    C -->|No| X["ABORT_LAND"]
+    D --> E{"Heading command and fresh yaw verified?"}
+    E -->|Yes| F["PRECISION_DESCENT"]
+    E -->|No| X
+    F --> G["Shared LAND helper"]
+    X --> G
+    G --> H{"Disarmed within timeout?"}
+    H -->|Yes| I["MISSION_END"]
+    H -->|No| J["Critical recovery failure"]
+    I --> K["Freeze stats, stop detector, cleanup"]

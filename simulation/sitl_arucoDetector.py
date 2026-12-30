@@ -22,7 +22,7 @@ from time import monotonic
 import math
 import logging
 from threading import Event, Thread, Condition
-from enum import Enum
+from enum import Enum, auto
 from dataclasses import dataclass
 from collections import deque
 
@@ -113,13 +113,21 @@ DETECTION_HEIGHTS = [       # ∈ meters
 # Structs
 # -----------------------------------------------------------------------------
 class PLState(Enum):
-    INACTIVE = 0
-    SEARCHING = 1
-    POSITION_ALIGN = 2
-    ORIENTATION_ALIGN = 3
-    PRECISION_DESCENT = 4
-    MISSION_END = 5
-    TEST_PL = 6
+    """
+    State Machine states
+
+    Args:
+        Enum (_type_): _description_
+    """
+    INACTIVE = auto()
+    SEARCHING = auto()
+    POSITION_ALIGN = auto()
+    ORIENTATION_ALIGN = auto()
+    PRECISION_DESCENT = auto()
+    HOLD = auto()
+    MISSION_END = auto()
+    TEST_PL = auto()
+    ABORT_LAND = auto()
 # PLState
 
 
@@ -129,7 +137,7 @@ class ArucoMarker:
     """One immutable ArUco marker."""
     markerId: int = 0
     sizeCm: float = 0.0
-    
+
     def __post_init__(self) -> None:
         if isinstance(self.markerId, bool) or not isinstance(self.markerId, int) or self.markerId < 0:
             raise ValueError("markerId must be a nonnegative integer")
@@ -370,9 +378,9 @@ class SITLArucoDetector:
             self._thread.start()
         return self
     # start()
-    
-    
-    
+
+
+
     def set_PLState(self, new_state: PLState) -> None:
         '''Setter for changing states upon transitions.'''
         current_state = self.get_PLState()
